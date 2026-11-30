@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useFormContext } from 'react-hook-form'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   SEXOS,
   ESTADOS_CIVILES,
@@ -21,9 +22,12 @@ import {
   usePuestos,
 } from '@/hooks/useCompanyCatalogos'
 import { useBiotimeDepartamentos, useBiotimePosiciones, useBiotimeUbicaciones } from '@/hooks/useBiotime'
+import { useCrearDepartamento, useCrearPuesto, useCrearSubDepartamento } from '@/hooks/useEstructura'
+import { biotimeApi } from '@/api/biotime'
 import { posicionBiotimePorNombre } from '@/lib/biometrico'
 import type { EmpleadoCreateValues } from '@/lib/validators'
 import { CheckboxField, DocumentoIdentidadField, SelectField, TextField, type Opt } from './fields'
+import { CatalogoField, type CrearCatalogo } from './CatalogoField'
 import { documentoIdentidad } from '@/lib/documentosPais'
 import { usePermisos } from '@/hooks/usePermisos'
 
@@ -88,7 +92,18 @@ export function StepContent({ index }: { index: number }) {
   const departamentoId = numOrUndef(watch('id_departamento'))
   const subDepId = numOrUndef(watch('id_sub_departamento'))
   const esTransferencia = watch('forma_pago') === 'TRANSFERENCIA'
-  const verSueldos = usePermisos().puede('rrhh.empleados', 'ver_salarios')
+  const permisos = usePermisos()
+  const verSueldos = permisos.puede('rrhh.empleados', 'ver_salarios')
+  // Crear estructura de RRHH (departamento/sub-departamento/puesto) = permiso de Organización.
+  const puedeCrearEstructura = permisos.puede('rrhh.organizacion', 'crear')
+  // Crear en el reloj: el mismo permiso que registrar a alguien en el biométrico.
+  const puedeCrearBiotime = permisos.puede('rrhh.biometrico', 'editar') || permisos.puede('rrhh.empleados', 'crear')
+  const qc = useQueryClient()
+  /** Recarga una lista y ESPERA a que llegue (para poder seleccionar lo recién creado). */
+  const recargar = (queryKey: readonly unknown[]) => () => qc.invalidateQueries({ queryKey, refetchType: 'all' })
+  const crearDepto = useCrearDepartamento()
+  const crearSubDep = useCrearSubDepartamento()
+  const crearPuesto = useCrearPuesto()
 
   const paises = usePaises()
   const paisId = paises.data?.find((p) => p.codigo === paisKey)?.id
@@ -107,6 +122,57 @@ export function StepContent({ index }: { index: number }) {
     if (posSugerida && !getValues('posicion_biotime'))
       setValue('posicion_biotime', String(posSugerida) as never, { shouldDirty: false })
   }, [posSugerida, getValues, setValue])
+
+  const nombreDe = (rows: { id: number; nombre: string }[] | undefined, id?: number) =>
+    rows?.find((r) => r.id === id)?.nombre ?? ''
+  const SIN_PERMISO = 'Pida que lo creen en Organización y luego use “Actualizar lista”: lo que lleva no se pierde.'
+
+  const crearDepartamentoRrhh: CrearCatalogo | undefined =
+    puedeCrearEstructura && empresaId
+      ? {
+          etiqueta: 'departamento',
+          contexto: <>en la empresa <strong>{nombreDe(empresas.data, empresaId)}</strong></>,
+          crear: async (nombre) => ({ ...(await crearDepto.mutateAsync({ departamento: nombre, empresaId })), nombre }),
+          refrescar: recargar(['company', 'departamentos', empresaId]),
+        }
+      : undefined
+  const crearSubDepartamentoRrhh: CrearCatalogo | undefined =
+    puedeCrearEstructura && departamentoId
+      ? {
+          etiqueta: 'sub-departamento',
+          contexto: <>dentro de <strong>{nombreDe(departamentos.data, departamentoId)}</strong></>,
+          crear: async (nombre) => ({
+            ...(await crearSubDep.mutateAsync({ nombre, idDepartamento: departamentoId })),
+            nombre,
+          }),
+          refrescar: recargar(['company', 'sub-departamentos', departamentoId]),
+        }
+      : undefined
+  const crearPuestoRrhh: CrearCatalogo | undefined =
+    puedeCrearEstructura && subDepId
+      ? {
+          etiqueta: 'puesto',
+          contexto: <>en <strong>{nombreDe(subDeps.data, subDepId)}</strong></>,
+          crear: async (nombre) => ({ ...(await crearPuesto.mutateAsync({ nombre, idSubdepartamento: subDepId })), nombre }),
+          refrescar: recargar(['company', 'puestos', subDepId]),
+        }
+      : undefined
+  const crearDepartamentoBio: CrearCatalogo | undefined = puedeCrearBiotime
+    ? {
+        etiqueta: 'departamento del reloj',
+        contexto: <>en BioTime (el sistema del reloj)</>,
+        crear: (nombre) => biotimeApi.crearDepartamento(nombre),
+        refrescar: recargar(['biotime', 'departamentos']),
+      }
+    : undefined
+  const crearPuestoBio: CrearCatalogo | undefined = puedeCrearBiotime
+    ? {
+        etiqueta: 'puesto del reloj',
+        contexto: <>en BioTime (el sistema del reloj)</>,
+        crear: (nombre) => biotimeApi.crearPosicion(nombre),
+        refrescar: recargar(['biotime', 'posiciones']),
+      }
+    : undefined
 
   const docs = DOCUMENTOS_POR_PAIS[paisKey ?? ''] ?? DOCUMENTO_DEFAULT
   const docIdentidad = documentoIdentidad(paisKey)
@@ -135,35 +201,44 @@ export function StepContent({ index }: { index: number }) {
       )
     case 2:
       return (
-        <SelectField
+        <CatalogoField
           name="id_departamento"
           label="Departamento"
           required
           loading={departamentos.isLoading}
           disabled={!empresaId}
-          options={toOpt(departamentos.data)}
+          options={departamentos.data}
+          crear={crearDepartamentoRrhh}
+          refrescar={recargar(['company', 'departamentos', empresaId])}
+          sinPermisoTexto={SIN_PERMISO}
         />
       )
     case 3:
       return (
-        <SelectField
+        <CatalogoField
           name="id_sub_departamento"
           label="Sub-departamento"
           required
           loading={subDeps.isLoading}
           disabled={!departamentoId}
-          options={toOpt(subDeps.data)}
+          options={subDeps.data}
+          crear={crearSubDepartamentoRrhh}
+          refrescar={recargar(['company', 'sub-departamentos', departamentoId])}
+          sinPermisoTexto={SIN_PERMISO}
         />
       )
     case 4:
       return (
-        <SelectField
+        <CatalogoField
           name="id_puesto"
           label="Puesto"
           required
           loading={puestos.isLoading}
           disabled={!subDepId}
-          options={toOpt(puestos.data)}
+          options={puestos.data}
+          crear={crearPuestoRrhh}
+          refrescar={recargar(['company', 'puestos', subDepId])}
+          sinPermisoTexto={SIN_PERMISO}
         />
       )
     case 5:
@@ -252,26 +327,38 @@ export function StepContent({ index }: { index: number }) {
     case 8:
       return (
         <div className={grid}>
-          <SelectField
+          <CatalogoField
             name="departamento_biotime"
             label="Departamento (biométrico)"
             required
             loading={bioDeptos.isLoading}
-            options={toOpt(bioDeptos.data)}
+            options={bioDeptos.data}
+            crear={crearDepartamentoBio}
+            refrescar={recargar(['biotime', 'departamentos'])}
+            sinPermisoTexto="Pida a Sistemas que lo cree en BioTime y luego use “Actualizar lista”."
+            ayuda="Cómo se agrupa a la persona en el reloj. Puede ser distinto al departamento de RRHH."
           />
-          <SelectField
+          <CatalogoField
             name="ubicacion_biometrico"
             label="Ubicación / área (biométrico)"
             required
             loading={bioUbic.isLoading}
-            options={toOpt(bioUbic.data)}
+            options={bioUbic.data}
+            refrescar={recargar(['biotime', 'ubicaciones'])}
+            ayuda="Los relojes donde podrá marcar. Las ubicaciones están ligadas a relojes físicos: si falta una, la configura Sistemas en BioTime."
           />
-          <SelectField
-            name="posicion_biotime"
-            label="Puesto (biométrico) · opcional"
-            loading={bioPos.isLoading}
-            options={toOpt(bioPos.data)}
-          />
+          <div className="sm:col-span-2">
+            <CatalogoField
+              name="posicion_biotime"
+              label="Puesto (biométrico) · opcional"
+              loading={bioPos.isLoading}
+              options={bioPos.data}
+              crear={crearPuestoBio}
+              refrescar={recargar(['biotime', 'posiciones'])}
+              sugerirCrear={puestoRrhh && bioPos.data && !posSugerida ? puestoRrhh : undefined}
+              ayuda="Solo informativo en el reloj: no impide registrar la huella ni marcar."
+            />
+          </div>
         </div>
       )
     default:

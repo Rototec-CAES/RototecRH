@@ -7,6 +7,13 @@ const mapBio = (r: Record<string, unknown>): BiotimeItem => ({
   nombre: String(r.dept_name ?? r.area_name ?? r.position_name ?? r.name ?? r.nombre ?? ''),
 })
 
+/** Resultado de crear un catálogo en BioTime: `existente` = ya había uno con ese nombre (no se duplicó). */
+export interface CatalogoBiotimeCreado {
+  id: number
+  nombre: string
+  existente: boolean
+}
+
 const realApi = {
   async departamentos(): Promise<BiotimeItem[]> {
     const { data } = await rrhhApi.get<Record<string, unknown>[]>('/biotime/departamentos')
@@ -19,6 +26,14 @@ const realApi = {
   async ubicaciones(): Promise<BiotimeItem[]> {
     const { data } = await rrhhApi.get<Record<string, unknown>[]>('/biotime/ubicaciones')
     return data.map(mapBio)
+  },
+  async crearDepartamento(nombre: string): Promise<CatalogoBiotimeCreado> {
+    const { data } = await rrhhApi.post<CatalogoBiotimeCreado>('/biotime/departamentos', { nombre })
+    return data
+  },
+  async crearPosicion(nombre: string): Promise<CatalogoBiotimeCreado> {
+    const { data } = await rrhhApi.post<CatalogoBiotimeCreado>('/biotime/posiciones', { nombre })
+    return data
   },
 }
 
@@ -40,6 +55,12 @@ const mockApi: typeof realApi = {
       { id: 1, nombre: 'PLANTA EL SALVADOR' },
       { id: 2, nombre: 'CEDIS' },
     ]
+  },
+  async crearDepartamento(nombre) {
+    return { id: Date.now(), nombre, existente: false }
+  },
+  async crearPosicion(nombre) {
+    return { id: Date.now(), nombre, existente: false }
   },
 }
 

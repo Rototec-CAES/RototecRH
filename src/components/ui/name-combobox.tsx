@@ -25,6 +25,13 @@ interface NameComboboxProps {
   className?: string
   /** Muestra los nombres largos completos (en varias líneas) en vez de cortarlos a una línea. */
   multiline?: boolean
+  /**
+   * Si se pasa, al pie de la lista aparece "Crear …": recibe lo que se escribió en la búsqueda
+   * (vacío si no se escribió nada) para precargar el nombre del nuevo elemento.
+   */
+  onCreate?: (texto: string) => void
+  /** Qué se crea, en minúsculas ("departamento", "puesto"). */
+  createLabel?: string
 }
 
 const norm = (s: string) =>
@@ -42,6 +49,8 @@ export function NameCombobox({
   disabled = false,
   className,
   multiline = false,
+  onCreate,
+  createLabel = 'elemento',
 }: NameComboboxProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -91,6 +100,13 @@ export function NameCombobox({
     itemRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' })
   }, [activeIndex])
 
+  const texto = query.trim()
+  const hayExacto = texto !== '' && options.some((o) => norm(o.nombre.trim()) === norm(texto))
+  function crear() {
+    setOpen(false)
+    onCreate?.(texto)
+  }
+
   function commit(id: number | null) {
     onChange(id)
     setOpen(false)
@@ -107,6 +123,7 @@ export function NameCombobox({
       e.preventDefault()
       const opt = visibleOptions[activeIndex]
       if (opt) commit(opt.id)
+      else if (onCreate) crear()
     } else if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -186,6 +203,29 @@ export function NameCombobox({
               })
             )}
           </div>
+          {onCreate && !hayExacto && (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                crear()
+              }}
+              className="flex w-full items-center gap-2 border-t border-slate-100 px-3 py-2.5 text-left text-sm font-medium text-sky-700 hover:bg-sky-50"
+            >
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-100 text-base leading-none">
+                +
+              </span>
+              <span className="line-clamp-1">
+                {texto ? (
+                  <>
+                    Crear {createLabel} “<strong>{texto}</strong>”
+                  </>
+                ) : (
+                  `Crear nuevo ${createLabel}`
+                )}
+              </span>
+            </button>
+          )}
         </div>
       )}
     </div>
