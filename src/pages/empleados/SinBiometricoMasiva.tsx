@@ -5,15 +5,19 @@ import { Icon } from '@iconify/react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { NameCombobox, type NameOption } from '@/components/ui/name-combobox'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Segmented } from '@/shared/report/report-ui'
+import { GuiaLectura, Segmented } from '@/shared/report/report-ui'
+import { usePreferenciaVisible } from '@/shared/report/report-utils'
 import { actualizacionMasivaApi } from '@/api/actualizacionMasiva'
 import { extractApiErrorMessage } from '@/api/client'
 import { useBiotimeDepartamentos, useBiotimePosiciones, useBiotimeUbicaciones } from '@/hooks/useBiotime'
 import { posicionBiotimePorNombre } from '@/lib/biometrico'
 import { cn, formatDate } from '@/lib/utils'
+import type { EmpleadoSinBiometrico, SugerenciaPerfilBio } from '@/types'
+import { EvidenciaUso, GUIA_BIOMETRICO, NivelCoincidencia, perfilEnUso } from './biometrico-evidencia'
 
 type Alcance = 'CARGA' | 'TODOS'
 
@@ -21,6 +25,9 @@ type Estado =
   | { tipo: 'procesando' }
   | { tipo: 'ok'; codigo: number; vinculado?: boolean }
   | { tipo: 'error'; mensaje: string }
+
+/** Perfiles del reloj que podrían ser esta persona (el backend ya los ordena: el mejor primero). */
+const sugerenciasDe = (e: EmpleadoSinBiometrico): SugerenciaPerfilBio[] => e.sugerencias ?? []
 
 interface DatosBio {
   departamento: number | null
@@ -54,6 +61,8 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
   const [vinculando, setVinculando] = useState<number | null>(null)
   const [estados, setEstados] = useState<Record<number, Estado>>({})
   const [registrando, setRegistrando] = useState(false)
+  const [confirmarDuplicados, setConfirmarDuplicados] = useState(false)
+  const [guiaVisible, setGuiaVisible] = usePreferenciaVisible('rh-biometrico-guia', true)
 
   const creados = useMemo(() => new Set(idsCreados), [idsCreados])
   const desdeCarga = idsCreados.length > 0
@@ -75,8 +84,8 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
   const pendiente = (id: number) => estados[id]?.tipo !== 'ok'
   const seleccionables = filas.filter((e) => pendiente(e.id))
   /** "Seleccionar todos" deja fuera a los que ya parecen existir en BioTime: se deben vincular, no registrar. */
-  const seleccionablesSinDuplicado = seleccionables.filter((e) => e.posibleCodigoBio == null)
-  const posiblesDuplicados = seleccionables.filter((e) => e.posibleCodigoBio != null)
+  const seleccionablesSinDuplicado = seleccionables.filter((e) => sugerenciasDe(e).length === 0)
+  const posiblesDuplicados = seleccionables.filter((e) => sugerenciasDe(e).length > 0)
   const seleccionados = seleccionables.filter((e) => seleccion.has(e.id))
   const faltanDatos = seleccionados.filter((e) => {
     const d = datosDe(e.id)
@@ -85,7 +94,7 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
   const todos =
     seleccionablesSinDuplicado.length > 0 &&
     seleccionablesSinDuplicado.every((e) => seleccion.has(e.id))
-  const seleccionadosDuplicados = seleccionados.filter((e) => e.posibleCodigoBio != null)
+  const seleccionadosDuplicados = seleccionados.filter((e) => sugerenciasDe(e).length > 0)
   /** Seleccionados que se registrarán sin puesto en BioTime (no hay uno con el mismo nombre y no se eligió). */
   const seleccionadosSinPuesto = bioPos.data ? seleccionados.filter((e) => !posicionDe(e)) : []
 
@@ -98,12 +107,20 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
     })
   }
 
-  async function registrar() {
+  /** Antes de registrar: si alguno parece existir ya en el reloj, se pide confirmación (se duplicaría). */
+  function pedirRegistro() {
     if (!seleccionados.length) return
     if (faltanDatos.length) {
       toast.error('Elija departamento y ubicación de BioTime para todos los seleccionados')
       return
     }
+    if (seleccionadosDuplicados.length) setConfirmarDuplicados(true)
+    else void registrar()
+  }
+
+  async function registrar() {
+    setConfirmarDuplicados(false)
+    if (!seleccionados.length) return
     setRegistrando(true)
     let ok = 0
     // Uno por uno: el código de BioTime se genera en secuencia (sp_generarCodigoBiotime).
@@ -139,7 +156,8 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
       setEstados((prev) => ({ ...prev, [id]: { tipo: 'ok', codigo: r.codigoEmpleadoBio, vinculado: true } }))
       alternar(id, false)
       qc.invalidateQueries({ queryKey: ['empleados', 'backend'] })
-      toast.success(`Vinculado al código BioTime ${r.codigoEmpleadoBio}`)
+      qc.invalidateQueries({ queryKey: ['empleados', 'perfiles-sin-ficha'] })
+      toast.success(`Vinculado al código del reloj ${r.codigoEmpleadoBio}: sus marcas ya aparecen en Asistencias`)
     } catch (err) {
       setEstados((prev) => ({ ...prev, [id]: { tipo: 'error', mensaje: extractApiErrorMessage(err) } }))
     } finally {
@@ -175,9 +193,20 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
           </h4>
           <p className="text-sm text-slate-500">
             {desdeCarga && 'La carga masiva no registra en BioTime. '}
-            Elija departamento y ubicación de BioTime y registre a los seleccionados para que puedan registrar su
-            huella y marcar.
+            Si la persona <strong>ya está en el reloj</strong>, use <strong>Vincular</strong>. Si no está, elija
+            departamento y ubicación de BioTime y use <strong>Registrar</strong>; después regístrele la huella en el
+            reloj con el código que le salga.
           </p>
+          {!guiaVisible && (
+            <button
+              type="button"
+              onClick={() => setGuiaVisible(true)}
+              className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-sky-600 hover:underline"
+            >
+              <Icon icon="solar:book-2-bold" width={14} />
+              ¿Cómo funciona?
+            </button>
+          )}
         </div>
         {desdeCarga && (
           <Segmented<Alcance>
@@ -191,6 +220,15 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
           />
         )}
       </div>
+
+      <GuiaLectura
+        visible={guiaVisible}
+        onOcultar={() => setGuiaVisible(false)}
+        titulo="Cómo funciona"
+        items={GUIA_BIOMETRICO}
+        columnas={4}
+        testId="rh-biometrico__guia"
+      />
 
       {lista.isLoading ? (
         <Skeleton className="h-32 w-full rounded-xl" />
@@ -265,9 +303,10 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
                 {posiblesDuplicados.length === 1 ? '' : 'n'} existir ya en BioTime
               </AlertTitle>
               <AlertDescription>
-                Hay un registro en BioTime con el mismo nombre que no está asignado a nadie en RRHH (por ejemplo, un alta
-                que falló a medias). Use <strong>Vincular</strong> para asignarle ese código; si lo registra de nuevo,
-                quedará duplicado en el reloj. Por eso no se incluyen en “seleccionar todos”.
+                Encontramos en el reloj un perfil con un nombre parecido que no está unido a ninguna ficha. Revise en la
+                columna <strong>Código del reloj</strong> la huella y las marcas de cada perfil y use{' '}
+                <strong>Vincular</strong> en el que la persona usa. Si los registra de nuevo, quedarán duplicados en el
+                reloj y sus marcas seguirán sin aparecer. Por eso no se incluyen en “seleccionar todos”.
               </AlertDescription>
             </Alert>
           )}
@@ -291,10 +330,10 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
                   <TableHead className="w-16" title="ID interno de RRHH (no es el código del reloj)">ID RRHH</TableHead>
                   <TableHead className="min-w-[200px]">Empleado</TableHead>
                   <TableHead
-                    className="min-w-[190px]"
-                    title="Código con el que el empleado queda en BioTime: se busca en el reloj y en la web de BioTime (p. ej. para darlo de baja)."
+                    className="min-w-[300px]"
+                    title="Código con el que el empleado queda en el reloj: se busca en el reloj y en la web de BioTime (p. ej. para darlo de baja)."
                   >
-                    Código BioTime
+                    Código del reloj
                   </TableHead>
                   <TableHead className="min-w-[160px]">Puesto / Departamento</TableHead>
                   <TableHead className="min-w-[200px]">Departamento BioTime</TableHead>
@@ -368,33 +407,17 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
                               <Icon icon="solar:copy-linear" width={14} />
                             </button>
                           </div>
-                        ) : e.posibleCodigoBio != null ? (
-                          <div className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-2">
-                            <div className="flex items-center gap-1 text-xs font-semibold text-amber-900">
-                              <Icon icon="solar:danger-triangle-bold" width={13} className="text-amber-600" />
-                              Ya existe en BioTime
-                            </div>
-                            <div className="text-xs text-amber-900">
-                              Código <span className="font-mono font-bold">{e.posibleCodigoBio}</span>
-                              {e.posibleNombreBio && <span className="block text-amber-800/80">{e.posibleNombreBio}</span>}
-                            </div>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 w-full border-amber-400 bg-white text-xs text-amber-900 hover:bg-amber-100"
-                              disabled={registrando || vinculando != null}
-                              onClick={() => vincular(e.id, e.posibleCodigoBio!)}
-                              title="Asigna este código existente al empleado, sin crear otro en BioTime"
-                            >
-                              <Icon
-                                icon={vinculando === e.id ? 'svg-spinners:180-ring' : 'solar:link-bold'}
-                                width={13}
-                              />
-                              Vincular {e.posibleCodigoBio}
-                            </Button>
-                          </div>
+                        ) : sugerenciasDe(e).length > 0 ? (
+                          <SugerenciasReloj
+                            sugerencias={sugerenciasDe(e)}
+                            deshabilitado={registrando || vinculando != null}
+                            vinculando={vinculando === e.id}
+                            onVincular={(codigo) => vincular(e.id, codigo)}
+                          />
                         ) : (
-                          <span className="text-xs text-slate-400">Se asigna al registrar</span>
+                          <span className="text-xs text-slate-400">
+                            No está en el reloj: se le asigna uno al registrar
+                          </span>
                         )}
                       </TableCell>
                       <TableCell className="text-sm">
@@ -450,10 +473,19 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
                             <Icon icon="svg-spinners:180-ring" width={14} /> Registrando…
                           </span>
                         ) : est.tipo === 'ok' ? (
-                          <span className="flex items-center gap-1.5 font-medium text-emerald-700">
-                            <Icon icon={est.vinculado ? 'solar:link-bold' : 'solar:check-circle-bold'} width={15} />
-                            {est.vinculado ? 'Vinculado' : 'Registrado'}
-                          </span>
+                          <div className="space-y-1">
+                            <span className="flex items-center gap-1.5 font-medium text-emerald-700">
+                              <Icon icon={est.vinculado ? 'solar:link-bold' : 'solar:check-circle-bold'} width={15} />
+                              {est.vinculado ? 'Vinculado' : 'Registrado'}
+                            </span>
+                            {!est.vinculado && (
+                              <p className="text-[11px] leading-snug text-slate-600">
+                                <strong>Siguiente paso:</strong> en el reloj busque el código{' '}
+                                <span className="font-mono font-bold">{est.codigo}</span> y regístrele la huella. No
+                                cree un usuario nuevo.
+                              </p>
+                            )}
+                          </div>
                         ) : (
                           <span className="flex gap-1.5 text-red-700">
                             <Icon icon="solar:danger-circle-bold" width={15} className="mt-0.5 shrink-0" />
@@ -487,7 +519,7 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
               </Button>
             )}
             <Button
-              onClick={registrar}
+              onClick={pedirRegistro}
               disabled={registrando || seleccionados.length === 0 || faltanDatos.length > 0}
               data-testid="rh-actualizacion-masiva__btn-biometrico"
             >
@@ -496,6 +528,115 @@ export function SinBiometricoMasiva({ idsCreados }: { idsCreados: number[] }) {
             </Button>
           </div>
         </>
+      )}
+
+      <Dialog open={confirmarDuplicados} onOpenChange={setConfirmarDuplicados}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Icon icon="solar:danger-triangle-bold" className="text-amber-600" width={20} />
+              {seleccionadosDuplicados.length === 1
+                ? 'Esta persona parece estar ya en el reloj'
+                : `${seleccionadosDuplicados.length} personas parecen estar ya en el reloj`}
+            </DialogTitle>
+            <DialogDescription>
+              Si las registra, se crea <strong>otro</strong> perfil en el reloj. La persona seguiría marcando con el
+              que ya tiene y sus marcas <strong>no aparecerían</strong> en Asistencias. Lo correcto es volver y usar{' '}
+              <strong>Vincular</strong>.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-60 space-y-2 overflow-auto text-sm">
+            {seleccionadosDuplicados.map((e) => {
+              const s = sugerenciasDe(e)[0]
+              return (
+                <li key={e.id} className="rounded-lg border border-amber-200 bg-amber-50 p-2">
+                  <div className="font-medium text-slate-800">
+                    {[e.nombre, e.apellido].filter(Boolean).join(' ')}
+                  </div>
+                  <div className="text-xs text-amber-900">
+                    En el reloj: código <span className="font-mono font-bold">{s.codigo}</span> · “{s.nombre}”
+                  </div>
+                  <EvidenciaUso perfil={s} className="mt-1" />
+                </li>
+              )
+            })}
+          </ul>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => void registrar()}>
+              Registrar de todos modos
+            </Button>
+            <Button onClick={() => setConfirmarDuplicados(false)}>
+              <Icon icon="solar:link-bold" />
+              Volver y vincular
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+/**
+ * Perfiles del reloj que podrían ser esta persona, con su evidencia (huella, marcas) y un botón
+ * Vincular por cada uno. Al primero en uso se le marca como recomendado.
+ */
+function SugerenciasReloj({
+  sugerencias,
+  deshabilitado,
+  vinculando,
+  onVincular,
+}: {
+  sugerencias: SugerenciaPerfilBio[]
+  deshabilitado: boolean
+  vinculando: boolean
+  onVincular: (codigo: number) => void
+}) {
+  const recomendado = sugerencias.find(perfilEnUso)?.codigo
+  return (
+    <div className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2">
+      <div className="flex items-center gap-1 text-xs font-semibold text-amber-900">
+        <Icon icon="solar:danger-triangle-bold" width={13} className="text-amber-600" />
+        {sugerencias.length === 1 ? 'Parece que ya está en el reloj' : 'Puede ser uno de estos perfiles del reloj'}
+      </div>
+      {sugerencias.map((s) => (
+        <div
+          key={s.codigo}
+          className={cn(
+            'space-y-1 rounded-md border bg-white p-2',
+            s.codigo === recomendado ? 'border-emerald-300' : 'border-amber-200',
+          )}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 text-xs">
+              <span className="font-mono font-bold text-slate-900">{s.codigo}</span>
+              <span className="text-slate-600"> · “{s.nombre}”</span>
+            </div>
+            {s.codigo === recomendado && (
+              <span className="shrink-0 rounded bg-emerald-100 px-1.5 text-[10px] font-semibold text-emerald-800">
+                Recomendado
+              </span>
+            )}
+          </div>
+          <NivelCoincidencia nivel={s.nivel} palabras={s.palabras} />
+          <EvidenciaUso perfil={s} />
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 w-full border-amber-400 bg-white text-xs text-amber-900 hover:bg-amber-100"
+            disabled={deshabilitado}
+            onClick={() => onVincular(s.codigo)}
+            title="Une la ficha con este perfil del reloj, sin crear otro"
+          >
+            <Icon icon={vinculando ? 'svg-spinners:180-ring' : 'solar:link-bold'} width={13} />
+            Vincular {s.codigo}
+          </Button>
+        </div>
+      ))}
+      {recomendado == null && (
+        <p className="text-[11px] leading-snug text-amber-900">
+          Ninguno tiene huella ni marcas: puede ser un registro que quedó a medias. Si lo vincula, regístrele la huella
+          en el reloj sobre ese código.
+        </p>
       )}
     </div>
   )

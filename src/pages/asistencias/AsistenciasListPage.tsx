@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Icon } from '@iconify/react'
 
 import { Button } from '@/components/ui/button'
-import { EmpleadoCombobox } from '@/components/ui/employee-combobox'
+import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -50,6 +50,29 @@ const TID = 'rh-asistencias'
 
 type Filtro = 'todos' | 'novedades'
 
+const normalizar = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+/**
+ * Convierte el texto del buscador en criterios: cada término separado por coma es un empleado
+ * distinto (se muestran los que coincidan con CUALQUIERA), y dentro de un término todas las
+ * palabras deben aparecer en el nombre, en cualquier orden ("lopez adolfo" encuentra a
+ * "ADOLFO DE JESUS LOPEZ CHAVEZ"). Un término numérico también busca por ID de empleado.
+ */
+function parsearBusqueda(texto: string): string[][] {
+  return texto
+    .split(',')
+    .map((t) => normalizar(t).split(' ').filter(Boolean))
+    .filter((palabras) => palabras.length > 0)
+}
+
+function coincide(criterios: string[][], idEmpleado: number, nombre: string): boolean {
+  if (criterios.length === 0) return true
+  const n = normalizar(nombre)
+  const id = String(idEmpleado)
+  return criterios.some((palabras) => palabras.every((p) => n.includes(p) || p === id))
+}
+
 // Textos de la guía: describen exactamente las reglas de estadoVerif (verificacion.tsx).
 const GUIA_ESTADOS = [
   { titulo: 'A tiempo', texto: 'Marcó entrada y salida dentro del horario de su turno.' },
@@ -67,7 +90,7 @@ export default function AsistenciasListPage() {
   const [year, setYear] = useState<number>(hoy.year)
   const [monthIndex, setMonthIndex] = useState<number>(hoy.monthIndex)
   const [quincena, setQuincena] = useState<Quincena>(hoy.num)
-  const [empleadoFiltro, setEmpleadoFiltro] = useState<string>('TODOS')
+  const [busqueda, setBusqueda] = useState('')
   const [filtro, setFiltro] = useState<Filtro>('todos')
   const [guiaVisible, setGuiaVisible] = usePreferenciaVisible('rh-asistencias-guia', true)
 
@@ -87,28 +110,24 @@ export default function AsistenciasListPage() {
     return m
   }, [empleados])
 
+  const criterios = useMemo(() => parsearBusqueda(busqueda), [busqueda])
+
   const filas = useMemo(() => {
     let r = (verifQ.data ?? []).map((v) => ({ ...v, nombre: nombrePorId.get(v.idEmpleado) ?? v.nombre }))
-    if (empleadoFiltro !== 'TODOS') r = r.filter((v) => String(v.idEmpleado) === empleadoFiltro)
+    r = r.filter((v) => coincide(criterios, v.idEmpleado, v.nombre))
     if (filtro === 'novedades') r = r.filter(tieneNovedad)
     return [...r].sort((a, b) => a.fecha.localeCompare(b.fecha) || a.nombre.localeCompare(b.nombre))
-  }, [verifQ.data, nombrePorId, empleadoFiltro, filtro])
+  }, [verifQ.data, nombrePorId, criterios, filtro])
+
+  const empleadosEnFilas = useMemo(() => new Set(filas.map((f) => f.idEmpleado)).size, [filas])
 
   const noMarcaron = useMemo(() => {
     let r = (noMarcaronQ.data ?? []).map((n) => ({
       ...n,
       nombre: nombrePorId.get(n.idEmpleado) ?? n.nombre,
     }))
-    if (empleadoFiltro !== 'TODOS') r = r.filter((n) => String(n.idEmpleado) === empleadoFiltro)
-    return r
-  }, [noMarcaronQ.data, nombrePorId, empleadoFiltro])
-
-  const empleadosActivos = useMemo(() => {
-    return ((empleados ?? []) as EmpleadoBackend[])
-      .filter((e) => e.estaActivo)
-      .map((e) => ({ id: e.id, nombre: nombreEmpleado(e) }))
-      .sort((a, b) => a.nombre.localeCompare(b.nombre))
-  }, [empleados])
+    return r.filter((n) => coincide(criterios, n.idEmpleado, n.nombre))
+  }, [noMarcaronQ.data, nombrePorId, criterios])
 
   const years = [year - 1, year, year + 1]
   const conNovedad = useMemo(() => (verifQ.data ?? []).filter(tieneNovedad).length, [verifQ.data])
@@ -163,16 +182,33 @@ export default function AsistenciasListPage() {
                 </SelectContent>
               </Select>
             </div>
-            <div data-testid={`${TID}__filtro-empleado`}>
-              <FieldLabel>Empleado</FieldLabel>
-              <EmpleadoCombobox
-                className="w-72"
-                empleados={empleadosActivos}
-                value={empleadoFiltro === 'TODOS' ? null : Number(empleadoFiltro)}
-                onChange={(id) => setEmpleadoFiltro(id == null ? 'TODOS' : String(id))}
-                allowAll
-                allLabel="Todos"
-              />
+            <div>
+              <FieldLabel>Buscar empleados</FieldLabel>
+              <div className="relative w-80">
+                <Icon
+                  icon="solar:magnifer-linear"
+                  width={16}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <Input
+                  value={busqueda}
+                  onChange={(e) => setBusqueda(e.target.value)}
+                  placeholder="Nombre o ID · separa varios con coma"
+                  className="pl-9 pr-9"
+                  data-testid={`${TID}__buscar-empleado`}
+                />
+                {busqueda && (
+                  <button
+                    type="button"
+                    onClick={() => setBusqueda('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    aria-label="Limpiar búsqueda"
+                    data-testid={`${TID}__buscar-limpiar`}
+                  >
+                    <Icon icon="solar:close-circle-bold" width={16} />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
           <div className="flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm font-medium text-slate-600">
@@ -211,6 +247,12 @@ export default function AsistenciasListPage() {
             },
           ]}
         />
+        {criterios.length > 0 && !verifQ.isLoading && (
+          <span className="text-xs font-medium tabular-nums text-slate-500" data-testid={`${TID}__buscar-resultado`}>
+            {empleadosEnFilas} {empleadosEnFilas === 1 ? 'empleado' : 'empleados'} · {filas.length}{' '}
+            {filas.length === 1 ? 'día' : 'días'}
+          </span>
+        )}
         <p className="flex items-center gap-1.5 text-xs text-slate-500">
           <Icon icon="solar:info-circle-bold" width={14} className="text-sky-500" />
           Las ausencias registradas mandan sobre el marcaje.
@@ -228,7 +270,11 @@ export default function AsistenciasListPage() {
             ? 'Sin novedades en el período'
             : 'Sin registros de asistencia en el período'
         }
-        emptyDescription="Prueba con otra quincena o con otro empleado."
+        emptyDescription={
+          criterios.length > 0
+            ? 'Nadie coincide con la búsqueda en este período. Si marcó y no aparece, revisa que su código del biométrico esté enlazado en su ficha.'
+            : 'Prueba con otra quincena.'
+        }
       />
 
       {noMarcaron.length > 0 && (

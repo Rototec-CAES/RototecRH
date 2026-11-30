@@ -1141,6 +1141,53 @@ export interface EmpleadoSinBiometrico {
   posibleCodigoBio: number | null
   /** Nombre de ese registro en BioTime. */
   posibleNombreBio: string | null
+  /** Perfiles del reloj sin ficha que podrían ser esta persona (por palabras del nombre), mejores primero. */
+  sugerencias?: SugerenciaPerfilBio[]
+}
+
+/** Qué tanto coincide el nombre: ALTA = nombre y apellidos; MEDIA = en parte (revisar con cuidado). */
+export type NivelCoincidenciaBio = 'ALTA' | 'MEDIA'
+
+/** Evidencia de uso de un perfil del reloj: con ella RRHH decide si es la persona. */
+export interface UsoPerfilBio {
+  codigo: number
+  /** Nombre tal como está escrito en el reloj. */
+  nombre: string
+  huellas: number
+  marcas: number
+  marcas30d: number
+  ultimaMarca: string | null
+}
+
+export interface SugerenciaPerfilBio extends UsoPerfilBio {
+  nivel: NivelCoincidenciaBio
+  /** Palabras del nombre de la ficha que se encontraron en el reloj. */
+  palabras: string[]
+}
+
+/**
+ * Qué se puede hacer con una ficha sugerida para un perfil del reloj:
+ * VINCULAR = la ficha no tiene código · REEMPLAZAR = su código actual nunca se usó ·
+ * REVISAR = su código actual sí se usa (no se toca desde la pantalla).
+ */
+export type AccionFichaBio = 'VINCULAR' | 'REEMPLAZAR' | 'REVISAR'
+
+export interface SugerenciaFichaBio {
+  id: number
+  nombre: string | null
+  apellido: string | null
+  puesto: string | null
+  codigoActual: number | null
+  codigoActualHuellas: number
+  codigoActualMarcas: number
+  accion: AccionFichaBio
+  nivel: NivelCoincidenciaBio
+  palabras: string[]
+}
+
+/** Perfil del reloj que marcó en los últimos 30 días y no está unido a ninguna ficha. */
+export interface PerfilRelojSinFicha extends UsoPerfilBio {
+  sugerencias: SugerenciaFichaBio[]
 }
 
 /** Departamentos y puestos nuevos del Excel que se crean antes de validar. */
