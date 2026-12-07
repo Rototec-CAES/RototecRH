@@ -612,11 +612,29 @@ export interface CreateEmpleadoInput {
   numero_cuenta?: string
   tipo_cuenta?: string
   // biométrico
-  departamento_biotime: number
-  ubicacion_biometrico: number
+  /** emp_code de un perfil que YA existe en el reloj: se vincula y no se crea otro en BioTime. */
+  codigo_biotime?: number
+  /** Solo si se crea en BioTime desde el alta (sin codigo_biotime). */
+  departamento_biotime?: number
+  ubicacion_biometrico?: number
   posicion_biotime?: number
   // horas extra
   habilitar_horas_extra?: boolean
+}
+
+/** GET /empleados/perfil-biotime/:codigo — perfil del reloj para dar el alta a partir de él. */
+export interface PerfilBiotime {
+  codigo: number
+  nombre: string
+  apellido: string
+  departamento: { id: number; nombre: string } | null
+  posicion: { id: number; nombre: string } | null
+  areas: string[]
+  huellas: number
+  marcas: number
+  ultimaMarca: string | null
+  /** Ficha de RRHH que ya usa este código (si hay, no sirve para un alta nueva). */
+  ficha: { id: number; nombre: string; activo: boolean } | null
 }
 
 /** Respuesta de POST /rrhh/empleados — entidad creada (camelCase del backend). */

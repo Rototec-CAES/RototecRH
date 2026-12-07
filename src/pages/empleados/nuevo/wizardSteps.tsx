@@ -30,8 +30,13 @@ import { CheckboxField, DocumentoIdentidadField, SelectField, TextField, type Op
 import { CatalogoField, type CrearCatalogo } from './CatalogoField'
 import { documentoIdentidad } from '@/lib/documentosPais'
 import { usePermisos } from '@/hooks/usePermisos'
+import { usePerfilBiotime } from '@/hooks/useEmpleados'
+import { Icon } from '@iconify/react'
+import { PerfilResumen } from './PerfilRelojStep'
 
+/** Pasos del alta. El 0 (perfil del reloj) lo dibuja el wizard; StepContent recibe el índice - 1. */
 export const WIZARD_STEPS = [
+  { id: 'reloj', title: 'Perfil del reloj' },
   { id: 'pais', title: 'País' },
   { id: 'empresa', title: 'Empresa' },
   { id: 'departamento', title: 'Departamento' },
@@ -118,6 +123,10 @@ export function StepContent({ index }: { index: number }) {
   const puestoId = numOrUndef(watch('id_puesto'))
   const puestoRrhh = puestos.data?.find((p) => p.id === puestoId)?.nombre
   const posSugerida = posicionBiotimePorNombre(puestoRrhh, bioPos.data)
+  // Alta a partir de un perfil que ya existe en el reloj (paso "Perfil del reloj").
+  const origenBio = watch('origen_biometrico')
+  const codigoBio = watch('codigo_biotime') as number | undefined
+  const perfilReloj = usePerfilBiotime(origenBio === 'EXISTENTE' ? codigoBio : undefined)
   useEffect(() => {
     if (posSugerida && !getValues('posicion_biotime'))
       setValue('posicion_biotime', String(posSugerida) as never, { shouldDirty: false })
@@ -325,6 +334,23 @@ export function StepContent({ index }: { index: number }) {
         </div>
       )
     case 8:
+      if (origenBio === 'EXISTENTE')
+        return (
+          <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
+              <Icon icon="solar:link-bold" width={18} />
+              Se unirá al perfil que ya existe en el reloj
+            </div>
+            {perfilReloj.data ? (
+              <PerfilResumen perfil={perfilReloj.data} />
+            ) : (
+              <p className="text-sm text-slate-600">Código {codigoBio ?? '—'}</p>
+            )}
+            <p className="text-xs text-slate-500">
+              No se crea nada nuevo en BioTime: departamento, área y puesto del reloj quedan como los configuró Sistemas.
+            </p>
+          </div>
+        )
       return (
         <div className={grid}>
           <CatalogoField

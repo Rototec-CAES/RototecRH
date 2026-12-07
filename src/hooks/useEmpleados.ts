@@ -57,6 +57,17 @@ export function useCreateEmpleado() {
   })
 }
 
+/** Perfil del reloj (BioTime) por código. Sin código válido no consulta. */
+export function usePerfilBiotime(codigo: number | undefined) {
+  return useQuery({
+    queryKey: ['biotime', 'perfil', codigo],
+    queryFn: () => empleadosApi.perfilBiotime(codigo as number),
+    enabled: codigo != null && codigo > 0,
+    retry: false,
+    staleTime: 60_000,
+  })
+}
+
 /** Alta de empleado vía wizard (contrato snake_case → { id, codigoEmpleadoBio }). */
 export function useCrearAltaEmpleado() {
   const qc = useQueryClient()

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { FormProvider, useForm } from 'react-hook-form'
+import { FormProvider, useForm, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { toast } from 'sonner'
 import { Icon } from '@iconify/react'
@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Stepper } from '@/components/ui/stepper'
-import { crearEsquemaAltaEmpleado, WIZARD_STEP_FIELDS, type EmpleadoCreateValues } from '@/lib/validators'
+import { crearEsquemaAltaEmpleado, pasoDeCampo, WIZARD_STEP_FIELDS, type EmpleadoCreateValues } from '@/lib/validators'
 import { usePermisos } from '@/hooks/usePermisos'
 import type { CreateEmpleadoInput } from '@/types'
 import { useCrearAltaEmpleado } from '@/hooks/useEmpleados'
@@ -16,6 +16,7 @@ import { useDepartamentos, usePuestos } from '@/hooks/useCompanyCatalogos'
 import { extractApiErrorMessage } from '@/api/client'
 import { WIZARD_STEPS, StepContent, numOrUndef } from './wizardSteps'
 import { BiotimeCodeDialog, type AltaResumen } from './BiotimeCodeDialog'
+import { PerfilRelojStep } from './PerfilRelojStep'
 
 const LAST = WIZARD_STEPS.length - 1
 
@@ -29,7 +30,12 @@ export default function EmpleadoCreateWizard() {
   const form = useForm<EmpleadoCreateValues>({
     resolver: zodResolver(crearEsquemaAltaEmpleado({ sinSueldos })),
     mode: 'onTouched',
-    defaultValues: { cantidad_hijos: 0, forma_pago: 'TRANSFERENCIA', frecuencia_pago: 'QUINCENAL' },
+    defaultValues: {
+      origen_biometrico: 'EXISTENTE',
+      cantidad_hijos: 0,
+      forma_pago: 'TRANSFERENCIA',
+      frecuencia_pago: 'QUINCENAL',
+    },
   })
 
   // Reseteo en cascada: cambiar un padre limpia a sus hijos.
@@ -56,6 +62,15 @@ export default function EmpleadoCreateWizard() {
     form.resetField('id_puesto')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subId])
+  // Sin transferencia no hay cuenta: se limpian los datos bancarios (y sus errores) para no guardar basura.
+  const formaPago = form.watch('forma_pago')
+  useEffect(() => {
+    if (formaPago === 'TRANSFERENCIA') return
+    form.resetField('codigo_banco')
+    form.resetField('numero_cuenta')
+    form.resetField('tipo_cuenta')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formaPago])
 
   // Para el resumen del diálogo (cacheado por TanStack Query, sin red extra).
   const departamentosQ = useDepartamentos(numOrUndef(empresaId))
@@ -69,13 +84,28 @@ export default function EmpleadoCreateWizard() {
     setStep((s) => Math.max(0, s - 1))
   }
 
+  /** Al guardar con errores, lleva al primer paso que tiene uno (si no, el error queda oculto). */
+  function onInvalid(errors: FieldErrors<EmpleadoCreateValues>) {
+    const pasos = Object.keys(errors).map(pasoDeCampo).filter((i) => i >= 0)
+    if (pasos.length) setStep(Math.min(...pasos))
+    toast.error('Revise los campos marcados en rojo')
+  }
+
   async function onSubmit(values: EmpleadoCreateValues) {
     try {
+      const vinculado = values.origen_biometrico === 'EXISTENTE'
+      // Ya está en el reloj: solo se manda su código (no se crea otro en BioTime). Si no, lo contrario.
+      const omitir = new Set<string>(
+        vinculado
+          ? ['origen_biometrico', 'departamento_biotime', 'ubicacion_biometrico', 'posicion_biotime']
+          : ['origen_biometrico', 'codigo_biotime'],
+      )
       // Quita opcionales vacíos/NaN para que el backend (@IsOptional) los omita
       // (evita "must be a valid ISO 8601 date" en fechas en blanco como reingreso).
       const payload = Object.fromEntries(
         Object.entries(values).filter(
-          ([, v]) => v !== '' && v !== null && !(typeof v === 'number' && Number.isNaN(v)),
+          ([k, v]) =>
+            !omitir.has(k) && v !== '' && v !== null && v !== undefined && !(typeof v === 'number' && Number.isNaN(v)),
         ),
       ) as unknown as CreateEmpleadoInput
       const res = await crearMut.mutateAsync(payload)
@@ -88,10 +118,12 @@ export default function EmpleadoCreateWizard() {
         puesto: puestosQ.data?.find((p) => p.id === values.id_puesto)?.nombre ?? '—',
         departamento: departamentosQ.data?.find((d) => d.id === values.id_departamento)?.nombre ?? '—',
         codigoBiotime: res.codigoEmpleadoBio != null ? String(res.codigoEmpleadoBio) : 'N/D',
+        vinculado,
       })
     } catch (err) {
       const msg = extractApiErrorMessage(err)
-      if (/identificaci[oó]n|dpi|duplicad/i.test(msg)) setStep(5)
+      if (/identificaci[oó]n|dpi|duplicad/i.test(msg)) setStep(pasoDeCampo('numero_identificacion_nacional'))
+      else if (/c[oó]digo|reloj|biotime/i.test(msg)) setStep(0)
       toast.error(msg)
     }
   }
@@ -133,14 +165,15 @@ export default function EmpleadoCreateWizard() {
 
         <Card className="p-6">
           <FormProvider {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)}>
+            <form onSubmit={form.handleSubmit(onSubmit, onInvalid)}>
               <h3 className="mb-1 text-lg font-semibold text-slate-900">{WIZARD_STEPS[step].title}</h3>
               <p className="mb-6 text-sm text-slate-500">
                 Los campos marcados con <span className="font-semibold text-red-600">*</span> son obligatorios.
               </p>
 
               <div key={step} className="min-h-[300px] animate-in fade-in slide-in-from-right-4 duration-300">
-                <StepContent index={step} />
+                {/* Paso 0 = perfil del reloj (solo en el alta); el resto es el formulario compartido con la edición. */}
+                {step === 0 ? <PerfilRelojStep /> : <StepContent index={step - 1} />}
               </div>
 
               <div className="mt-8 flex items-center justify-between border-t border-slate-100 pt-5">

@@ -6,6 +6,7 @@ import type {
   EmpleadoBackend,
   EmpleadoInput,
   HuellaBiotime,
+  PerfilBiotime,
 } from '@/types'
 import { rrhhApi as api, USE_MOCK } from './client'
 
@@ -155,6 +156,22 @@ const mockApi = {
     await delay()
     return []
   },
+  async perfilBiotime(codigo: number): Promise<PerfilBiotime> {
+    await delay()
+    if (codigo === 404) throw new Error(`El código ${codigo} no existe en el reloj (BioTime)`)
+    return {
+      codigo,
+      nombre: 'JUAN CARLOS',
+      apellido: 'PÉREZ LÓPEZ',
+      departamento: { id: 1, nombre: 'PRODUCCION' },
+      posicion: null,
+      areas: ['PLANTA'],
+      huellas: 1,
+      marcas: 0,
+      ultimaMarca: null,
+      ficha: null,
+    }
+  },
   async list(): Promise<Empleado[]> {
     await delay()
     return readStore()
@@ -240,6 +257,11 @@ const realApi = {
   /** Huellas registradas en ZKBioTime (cantidad, fecha y reloj) por código de biométrico. */
   async huellas(): Promise<HuellaBiotime[]> {
     const { data } = await api.get<HuellaBiotime[]>('/empleados/huellas')
+    return data
+  },
+  /** Perfil del reloj por su código (emp_code), para dar el alta a partir de él sin duplicarlo. */
+  async perfilBiotime(codigo: number): Promise<PerfilBiotime> {
+    const { data } = await api.get<PerfilBiotime>(`/empleados/perfil-biotime/${codigo}`)
     return data
   },
   async list(): Promise<Empleado[]> {

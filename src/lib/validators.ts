@@ -308,6 +308,25 @@ const reqId = z.preprocess(
     .positive('Selecciona una opción'),
 )
 
+const optId = z.preprocess(
+  (v) => (v === '' || v === null || v === undefined ? undefined : Number(v)),
+  z.number({ invalid_type_error: 'Selecciona una opción' }).int().positive('Selecciona una opción').optional(),
+)
+
+/**
+ * Número de cuenta bancaria: solo dígitos (igual que la actualización masiva), de 4 a 30, y no puede ser
+ * solo ceros (un "0" de relleno no es una cuenta). Devuelve el mensaje de error o null si es válido.
+ */
+export function errorNumeroCuenta(valor: string | null | undefined): string | null {
+  const v = (valor ?? '').trim()
+  if (!v) return 'Número de cuenta requerido'
+  if (!/^\d+$/.test(v)) return 'Solo números, sin guiones ni espacios'
+  if (/^0+$/.test(v)) return 'Número de cuenta inválido (no puede ser solo ceros)'
+  if (v.length < 4) return 'Mínimo 4 dígitos'
+  if (v.length > 30) return 'Máximo 30 dígitos'
+  return null
+}
+
 const empleadoBaseSchema = z
   .object({
     // cascada
@@ -364,9 +383,12 @@ const empleadoBaseSchema = z
     codigo_banco: z.string().trim().max(10, 'Máximo 10 caracteres').optional().or(z.literal('')),
     numero_cuenta: z.string().optional().or(z.literal('')),
     tipo_cuenta: z.string().optional().or(z.literal('')),
-    // biométrico
-    departamento_biotime: reqId,
-    ubicacion_biometrico: reqId,
+    // biométrico (las reglas según el origen están en reglasCruzadas: solo aplican en el alta)
+    /** Alta: EXISTENTE = ya lo creó TI en el reloj y se busca por código; NUEVO = crearlo en BioTime. */
+    origen_biometrico: z.enum(['EXISTENTE', 'NUEVO']).optional(),
+    codigo_biotime: optId,
+    departamento_biotime: optId,
+    ubicacion_biometrico: optId,
     // Puesto (cargo) de BioTime: opcional.
     posicion_biotime: z.preprocess(
       (v) => (v === '' || v === null || v === undefined ? undefined : Number(v)),
@@ -385,65 +407,78 @@ type OpcionesEmpleado = {
   dpiOriginal?: string | null
   /** Sin permiso de sueldos: el salario no se muestra ni se exige (el backend lo ignora). */
   sinSueldos?: boolean
+  /** Alta (wizard): exige el código del reloj o, si se crea en BioTime, su departamento y ubicación. */
+  alta?: boolean
 }
 
 const soloAlfanumerico = (v: string | null | undefined) => (v ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '')
+const texto = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+const vacio = (v: unknown) => v === undefined || v === null || v === '' || (typeof v === 'number' && Number.isNaN(v))
 
-const refinarEmpleado =
-  (o: OpcionesEmpleado) => (data: z.infer<typeof empleadoBaseSchema>, ctx: z.RefinementCtx) => {
+/**
+ * Reglas entre campos (dependen de país, forma de pago, origen del biométrico…). Leen los valores CRUDOS
+ * del formulario para poder correr siempre: en un superRefine normal, Zod las salta mientras cualquier
+ * otro campo del formulario sea inválido, y en el wizard eso pasa hasta el último paso (un "0" en la
+ * cuenta pasaba el paso y luego bloqueaba al regresar, o el error quedaba oculto en otro paso).
+ */
+const reglasCruzadas =
+  (o: OpcionesEmpleado) => (data: Record<string, unknown>, ctx: z.RefinementCtx) => {
+    const error = (campo: string, message: string) =>
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [campo], message })
+
     // Documento de identificación: formato según el país (países sin regla: solo requerido).
-    const docIdentidad = documentoIdentidad(data.PAIS)
-    const dpiSinCambio =
-      o.dpiOriginal != null && soloAlfanumerico(o.dpiOriginal) === soloAlfanumerico(data.numero_identificacion_nacional)
-    if (
-      docIdentidad &&
-      data.numero_identificacion_nacional &&
-      !dpiSinCambio &&
-      !docIdentidad.regex.test(data.numero_identificacion_nacional)
-    )
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['numero_identificacion_nacional'],
-        message: docIdentidad.mensaje,
-      })
-    // NIT con formato estricto solo para Guatemala.
-    if (data.PAIS === 'GT') {
-      if (!nitRegex.test(data.id_tributario))
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['id_tributario'],
-          message: 'NIT inválido (dígitos, opcional K final)',
-        })
-    }
+    const pais = texto(data.PAIS)
+    const dpi = texto(data.numero_identificacion_nacional)
+    const docIdentidad = documentoIdentidad(pais)
+    const dpiSinCambio = o.dpiOriginal != null && soloAlfanumerico(o.dpiOriginal) === soloAlfanumerico(dpi)
+    if (docIdentidad && dpi && !dpiSinCambio && !docIdentidad.regex.test(dpi))
+      error('numero_identificacion_nacional', docIdentidad.mensaje)
+    // NIT con formato estricto solo para Guatemala (vacío ya lo marca el esquema base).
+    const nit = texto(data.id_tributario)
+    if (pais === 'GT' && nit && !nitRegex.test(nit)) error('id_tributario', 'NIT inválido (dígitos, opcional K final)')
+
     if (data.forma_pago === 'TRANSFERENCIA') {
-      if (!data.codigo_banco)
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['codigo_banco'], message: 'Requerido para transferencia' })
-      if (!data.numero_cuenta || data.numero_cuenta.trim().length < 4)
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['numero_cuenta'], message: 'Número de cuenta requerido' })
-      if (!data.tipo_cuenta)
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tipo_cuenta'], message: 'Selecciona tipo de cuenta' })
+      if (!texto(data.codigo_banco)) error('codigo_banco', 'Requerido para transferencia')
+      const cuenta = errorNumeroCuenta(texto(data.numero_cuenta))
+      if (cuenta) error('numero_cuenta', cuenta)
+      if (!texto(data.tipo_cuenta)) error('tipo_cuenta', 'Selecciona tipo de cuenta')
     }
-}
+
+    if (o.alta) {
+      if (data.origen_biometrico === 'EXISTENTE') {
+        if (vacio(data.codigo_biotime)) error('codigo_biotime', 'Busque el código del reloj y confirme que es la persona')
+      } else if (data.origen_biometrico === 'NUEVO') {
+        if (vacio(data.departamento_biotime)) error('departamento_biotime', 'Selecciona una opción')
+        if (vacio(data.ubicacion_biometrico)) error('ubicacion_biometrico', 'Selecciona una opción')
+      } else {
+        error('origen_biometrico', 'Indique si la persona ya está en el reloj')
+      }
+    }
+  }
+
+/** Une el esquema base con las reglas cruzadas, que se evalúan aunque el resto aún no sea válido. */
+const conReglas = <T extends z.ZodTypeAny>(base: T, o: OpcionesEmpleado) =>
+  z.intersection(base, z.record(z.unknown()).superRefine(reglasCruzadas(o)).transform(() => ({})))
 
 /** Alta de empleado (wizard). */
-export const empleadoCreateSchema = empleadoBaseSchema.superRefine(refinarEmpleado({}))
+export const empleadoCreateSchema = conReglas(empleadoBaseSchema, { alta: true })
 
 const baseSinSueldos = empleadoBaseSchema.extend({ salario_base_contrato: z.any().optional() })
 const esquemaSegunSueldos = (o: OpcionesEmpleado) =>
-  (o.sinSueldos
-    ? baseSinSueldos.superRefine((d, ctx) => refinarEmpleado(o)(d as z.infer<typeof empleadoBaseSchema>, ctx))
-    : empleadoBaseSchema.superRefine(refinarEmpleado(o))) as unknown as typeof empleadoCreateSchema
+  (o.sinSueldos ? conReglas(baseSinSueldos, o) : conReglas(empleadoBaseSchema, o)) as unknown as typeof empleadoCreateSchema
 
 /** Alta según los permisos del usuario (sin permiso de sueldos no se pide el salario). */
-export const crearEsquemaAltaEmpleado = (o: Pick<OpcionesEmpleado, 'sinSueldos'>) => esquemaSegunSueldos(o)
+export const crearEsquemaAltaEmpleado = (o: Pick<OpcionesEmpleado, 'sinSueldos'>) =>
+  esquemaSegunSueldos({ ...o, alta: true })
 /** Edición: mismas reglas, pero un documento viejo que no se toca no bloquea el guardado. */
-export const crearEsquemaEdicionEmpleado = (o: OpcionesEmpleado) => esquemaSegunSueldos(o)
+export const crearEsquemaEdicionEmpleado = (o: OpcionesEmpleado) => esquemaSegunSueldos({ ...o, alta: false })
 
 
 export type EmpleadoCreateValues = z.infer<typeof empleadoCreateSchema>
 
 /** Campos de cada paso (para form.trigger por paso). Índice = nº de paso - 1. */
 export const WIZARD_STEP_FIELDS: (keyof EmpleadoCreateValues)[][] = [
+  ['origen_biometrico', 'codigo_biotime'],
   ['PAIS'],
   ['empresa_id'],
   ['id_departamento'],
@@ -458,6 +493,10 @@ export const WIZARD_STEP_FIELDS: (keyof EmpleadoCreateValues)[][] = [
    'habilitar_horas_extra'],
   ['departamento_biotime', 'ubicacion_biometrico', 'posicion_biotime'],
 ]
+
+/** Paso del wizard donde está un campo (para llevar al usuario al error). -1 si no está en ninguno. */
+export const pasoDeCampo = (campo: string) =>
+  WIZARD_STEP_FIELDS.findIndex((campos) => (campos as string[]).includes(campo))
 
 // =====================================================
 // CAPACITACIONES

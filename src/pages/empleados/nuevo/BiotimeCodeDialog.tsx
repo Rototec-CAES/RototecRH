@@ -17,6 +17,8 @@ export interface AltaResumen {
   puesto: string
   departamento: string
   codigoBiotime: string
+  /** true = se unió a un perfil que ya existía en el reloj (no hay que registrarlo allá). */
+  vinculado?: boolean
 }
 
 export function BiotimeCodeDialog({
@@ -28,6 +30,8 @@ export function BiotimeCodeDialog({
 }) {
   const [copied, setCopied] = useState(false)
   const open = resumen != null
+  // Si ya existía en el reloj no hay nada que registrar allá: no se obliga a copiar el código.
+  const listo = copied || !!resumen?.vinculado
 
   async function copiar() {
     if (!resumen) return
@@ -46,11 +50,11 @@ export function BiotimeCodeDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o && copied) handleClose() }}>
+    <Dialog open={open} onOpenChange={(o) => { if (!o && listo) handleClose() }}>
       <DialogContent
-        onEscapeKeyDown={(e) => { if (!copied) e.preventDefault() }}
-        onInteractOutside={(e) => { if (!copied) e.preventDefault() }}
-        onPointerDownOutside={(e) => { if (!copied) e.preventDefault() }}
+        onEscapeKeyDown={(e) => { if (!listo) e.preventDefault() }}
+        onInteractOutside={(e) => { if (!listo) e.preventDefault() }}
+        onPointerDownOutside={(e) => { if (!listo) e.preventDefault() }}
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -60,7 +64,9 @@ export function BiotimeCodeDialog({
             Empleado creado
           </DialogTitle>
           <DialogDescription>
-            Copia el código de Biotime para registrarlo en el biométrico. Es obligatorio copiarlo para cerrar.
+            {resumen?.vinculado
+              ? 'La ficha quedó unida a su perfil del reloj: sus marcas aparecerán en Asistencias. En BioTime no se creó nada nuevo.'
+              : 'Copia el código de Biotime para registrarlo en el biométrico. Es obligatorio copiarlo para cerrar.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -91,8 +97,8 @@ export function BiotimeCodeDialog({
         )}
 
         <DialogFooter>
-          <Button onClick={handleClose} disabled={!copied}>
-            {copied ? 'Cerrar' : 'Copia el código para cerrar'}
+          <Button onClick={handleClose} disabled={!listo}>
+            {listo ? 'Cerrar' : 'Copia el código para cerrar'}
           </Button>
         </DialogFooter>
       </DialogContent>
