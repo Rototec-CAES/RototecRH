@@ -10,7 +10,13 @@ import { DetailAction, DetailChip, DetailHeader } from '@/components/shared/Deta
 import { Panel } from '@/shared/report/report-ui'
 import { formatDate, formatQ, nombreParaMostrar } from '@/lib/utils'
 import { useEmpleadoBackend, useHuellasBiotime, useReactivar } from '@/hooks/useEmpleados'
-import { formatFechaHuella, infoBiometrico } from '@/lib/biometrico'
+import {
+  formatFechaHuella,
+  infoBiometrico,
+  problemaArea,
+  relojDesconectado,
+  TEXTO_PROBLEMA_AREA,
+} from '@/lib/biometrico'
 import {
   usePaises,
   useEmpresas,
@@ -27,7 +33,7 @@ import {
 } from '@/constants/guatemala'
 import { BajaDialog } from './BajaDialog'
 import { RegistrarBiometricoDialog } from './RegistrarBiometricoDialog'
-import type { EmpleadoBackend } from '@/types'
+import type { AreaBiotime, EmpleadoBackend } from '@/types'
 import { usePermisos } from '@/hooks/usePermisos'
 
 /** Mapea un código/valor guardado a su etiqueta de catálogo (acepta value/codigo/codigoMintrab). */
@@ -237,6 +243,18 @@ export default function EmpleadoDetailPage() {
                 No existe en BioTime
               </DetailChip>
             )}
+            {(bio.estado === 'CON_HUELLA' || bio.estado === 'FALTA_HUELLA') && bio.huella?.areas != null && (
+              <DetailChip
+                icon="solar:map-point-bold"
+                className={
+                  bio.huella.areas.length ? 'border-white/20 text-slate-200' : 'border-amber-400/40 text-amber-300'
+                }
+              >
+                {bio.huella.areas.length
+                  ? `Área BioTime: ${bio.huella.areas.map((a) => a.nombre).join(', ')}`
+                  : 'Sin área en BioTime'}
+              </DetailChip>
+            )}
           </div>
         }
       />
@@ -270,9 +288,17 @@ export default function EmpleadoDetailPage() {
           <Icon icon="solar:clock-circle-bold" width={18} />
           <AlertTitle>Paso 2 pendiente: falta la huella en el reloj</AlertTitle>
           <AlertDescription>
-            Ya está en BioTime con el código <strong className="font-mono">{data.codigoEmpleadoBio}</strong>, pero
-            todavía no tiene huella, así que no puede marcar. En el reloj: <strong>M/OK → Usuarios</strong> → buscar el
-            código → <strong>Editar → Huella</strong> (índice derecho y luego el izquierdo de respaldo).
+            <p>
+              Ya está en BioTime con el código <strong className="font-mono">{data.codigoEmpleadoBio}</strong>, pero
+              todavía no tiene huella, así que no puede marcar. En el reloj: <strong>M/OK → Usuarios</strong> → buscar
+              el código → <strong>Editar → Huella</strong> (índice derecho y luego el izquierdo de respaldo).
+            </p>
+            <AreasReloj areas={bio.huella?.areas} />
+            <p className="mt-2 text-xs opacity-80">
+              ¿No aparece en el reloj? BioTime solo lo envía a los relojes de su área. Revise que el reloj donde lo
+              busca esté en esa área y conectado; si no, TI corrige el área del empleado en BioTime (Personal →
+              Empleados → {data.codigoEmpleadoBio} → Área) o sincroniza el reloj.
+            </p>
           </AlertDescription>
         </Alert>
       )}
@@ -449,6 +475,53 @@ function Item({
       >
         {value}
       </dd>
+    </div>
+  )
+}
+
+/** Áreas de BioTime del empleado y los relojes a los que BioTime lo envía, con su última conexión. */
+function AreasReloj({ areas }: { areas: AreaBiotime[] | null | undefined }) {
+  if (areas == null) return null
+  const problema = problemaArea(areas)
+  return (
+    <div className="mt-2 space-y-1 text-sm" data-testid="rh-empleado__areas-reloj">
+      {areas.length > 0 && (
+        <ul className="space-y-0.5">
+          {areas.map((a) => (
+            <li key={a.nombre}>
+              <strong>Área {a.nombre}</strong>
+              {a.relojes.length === 0 ? (
+                <span className="text-amber-700"> · sin reloj asignado</span>
+              ) : (
+                <>
+                  {' · relojes: '}
+                  {a.relojes.map((r, i) => {
+                    const off = relojDesconectado(r.ultimaConexion)
+                    return (
+                      <span key={r.nombre}>
+                        {i > 0 && ', '}
+                        <span
+                          className={off ? 'text-amber-700' : undefined}
+                          title={`Última conexión con BioTime: ${formatFechaHuella(r.ultimaConexion)}`}
+                        >
+                          {r.nombre}
+                          {off && ' (desconectado)'}
+                        </span>
+                      </span>
+                    )
+                  })}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {problema && (
+        <p className="flex items-center gap-1 font-medium text-amber-700">
+          <Icon icon="solar:danger-triangle-bold" width={14} />
+          {TEXTO_PROBLEMA_AREA[problema]} Repórtelo a TI.
+        </p>
+      )}
     </div>
   )
 }

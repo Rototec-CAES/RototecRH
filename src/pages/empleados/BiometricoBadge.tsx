@@ -1,6 +1,6 @@
 import { Icon } from '@iconify/react'
 import { cn } from '@/lib/utils'
-import { formatFechaHuella, type InfoBiometrico } from '@/lib/biometrico'
+import { formatFechaHuella, problemaArea, TEXTO_PROBLEMA_AREA, textoAreas, type InfoBiometrico } from '@/lib/biometrico'
 
 const TONO = {
   verde: 'border-emerald-200 bg-emerald-50 text-emerald-800',
@@ -30,6 +30,8 @@ function Chip({ tono, icon, children, title }: { tono: keyof typeof TONO; icon: 
 export function BiometricoBadge({ info, className }: { info: InfoBiometrico; className?: string }) {
   const { estado, codigo, huella } = info
   if (estado === 'NO_APLICA') return null
+  const areas = textoAreas(huella?.areas)
+  const problema = estado === 'FALTA_HUELLA' ? problemaArea(huella?.areas) : null
 
   if (estado === 'SIN_BIOMETRICO')
     return (
@@ -55,7 +57,12 @@ export function BiometricoBadge({ info, className }: { info: InfoBiometrico; cla
       {estado === 'CON_HUELLA' &&
         codigoChip('verde', 'Código BioTime: es el número que se busca en el reloj y con el que marca')}
       {estado === 'FALTA_HUELLA' &&
-        codigoChip('azul', 'Paso 2 pendiente: ya está en BioTime con este código; falta registrar la huella en el reloj')}
+        codigoChip(
+          'azul',
+          `Paso 2 pendiente: ya está en BioTime con este código; falta registrar la huella en el reloj.${
+            areas ? `\nÁrea (relojes): ${areas}` : ''
+          }${problema ? `\n⚠ ${TEXTO_PROBLEMA_AREA[problema]}` : ''}`,
+        )}
       {estado === 'NO_EN_BIOTIME' &&
         codigoChip(
           'rojo',
@@ -75,10 +82,22 @@ export function BiometricoBadge({ info, className }: { info: InfoBiometrico; cla
           {huella.huellas === 1 && <span className="text-amber-600">· 1 dedo</span>}
         </div>
       )}
-      {estado === 'FALTA_HUELLA' && (
-        <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-sky-700">
+      {estado === 'FALTA_HUELLA' && !problema && (
+        <div
+          className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-sky-700"
+          title={areas ? `Área (relojes): ${areas}` : undefined}
+        >
           <Icon icon="solar:clock-circle-linear" width={11} />
           Falta huella en el reloj
+        </div>
+      )}
+      {estado === 'FALTA_HUELLA' && problema && (
+        <div
+          className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-amber-700"
+          title={`${TEXTO_PROBLEMA_AREA[problema]}${areas ? `\nÁrea (relojes): ${areas}` : ''}`}
+        >
+          <Icon icon="solar:danger-triangle-linear" width={11} />
+          {problema === 'RELOJ_DESCONECTADO' ? 'Reloj desconectado' : 'No llega a ningún reloj'}
         </div>
       )}
       {estado === 'NO_EN_BIOTIME' && (

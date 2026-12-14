@@ -1232,4 +1232,14 @@ export interface HuellaBiotime {
   fechaHuella: string | null
   /** Alias del reloj donde se capturó la última huella (GARITA, LAS PALMAS…). */
   reloj: string | null
+  /**
+   * Áreas del empleado en BioTime y los relojes de cada una. BioTime solo envía el usuario a los
+   * relojes de sus áreas. null/ausente = no se pudo leer (backend viejo o error).
+   */
+  areas?: AreaBiotime[] | null
+}
+
+export interface AreaBiotime {
+  nombre: string
+  relojes: { nombre: string; ultimaConexion: string | null }[]
 }

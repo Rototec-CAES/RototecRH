@@ -1,4 +1,4 @@
-import type { HuellaBiotime } from '@/types'
+import type { AreaBiotime, HuellaBiotime } from '@/types'
 
 /**
  * Estado del empleado frente al reloj biométrico, del peor al mejor:
@@ -59,8 +59,9 @@ export const AYUDA_ESTADO_BIO: Record<
   },
   FALTA_HUELLA: {
     paso: 'Paso 2 pendiente',
-    significa: 'Ya está en BioTime y tiene código, pero todavía no se le registró ninguna huella.',
-    quien: 'Encargado del reloj: M/OK → Usuarios → buscar el código → Editar → Huella.',
+    significa:
+      'Ya está en BioTime y tiene código, pero todavía no se le registró ninguna huella. BioTime lo envía solo a los relojes de su área: si no aparece en el reloj, el área no coincide o el reloj está desconectado.',
+    quien: 'Encargado del reloj: M/OK → Usuarios → buscar el código → Editar → Huella. Si no aparece: TI revisa el área en BioTime.',
   },
   CON_HUELLA: {
     paso: 'Completo',
@@ -78,6 +79,51 @@ export const AYUDA_ESTADO_BIO: Record<
 export function formatFechaHuella(iso: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso ?? '')
   return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : '—'
+}
+
+/** Horas sin contacto tras las que un reloj se considera desconectado del servidor de BioTime. */
+const HORAS_RELOJ_DESCONECTADO = 24
+
+/** 'AAAA-MM-DDTHH:mm:ss' (hora local, sin zona) → milisegundos, leído como hora local del navegador. */
+function msLocal(iso: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(iso)
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0)).getTime() : null
+}
+
+export function relojDesconectado(ultimaConexion: string | null, ahora = Date.now()): boolean {
+  const ms = ultimaConexion ? msLocal(ultimaConexion) : null
+  return ms == null || ahora - ms > HORAS_RELOJ_DESCONECTADO * 3600_000
+}
+
+export type ProblemaArea = 'SIN_AREA' | 'SIN_RELOJ' | 'RELOJ_DESCONECTADO'
+
+/**
+ * Por qué un empleado que está en BioTime podría no aparecer en el reloj. BioTime solo envía el usuario a
+ * los relojes de sus áreas, así que: sin área → a ningún reloj; área sin reloj → a ninguno;
+ * todos sus relojes sin contacto reciente → la orden queda en cola. null = no se detecta problema
+ * (o no hay datos de áreas).
+ */
+export function problemaArea(areas: AreaBiotime[] | null | undefined): ProblemaArea | null {
+  if (areas == null) return null
+  if (areas.length === 0) return 'SIN_AREA'
+  const relojes = areas.flatMap((a) => a.relojes)
+  if (relojes.length === 0) return 'SIN_RELOJ'
+  if (relojes.every((r) => relojDesconectado(r.ultimaConexion))) return 'RELOJ_DESCONECTADO'
+  return null
+}
+
+export const TEXTO_PROBLEMA_AREA: Record<ProblemaArea, string> = {
+  SIN_AREA: 'No tiene área en BioTime: no se envía a ningún reloj.',
+  SIN_RELOJ: 'Su área no tiene ningún reloj asignado: no se envía a ningún reloj.',
+  RELOJ_DESCONECTADO: `Los relojes de su área no se conectan al servidor hace más de ${HORAS_RELOJ_DESCONECTADO} h: el usuario no les llega.`,
+}
+
+/** 'PLANTA (GARITA, BODEGA) · OFICINAS (RECEPCIÓN)' para tooltips. */
+export function textoAreas(areas: AreaBiotime[] | null | undefined): string {
+  if (!areas?.length) return ''
+  return areas
+    .map((a) => (a.relojes.length ? `${a.nombre} (${a.relojes.map((r) => r.nombre).join(', ')})` : `${a.nombre} (sin reloj)`))
+    .join(' · ')
 }
 
 const normalizar = (s: string) =>
