@@ -11,6 +11,7 @@ import { extractApiErrorMessage } from '@/api/client'
 import { usePerfilBiotime } from '@/hooks/useEmpleados'
 import type { EmpleadoCreateValues } from '@/lib/validators'
 import type { PerfilBiotime } from '@/types'
+import { EnviarBiometricoSwitch } from './EnviarBiometricoSwitch'
 
 type Origen = 'EXISTENTE' | 'NUEVO'
 
@@ -44,6 +45,7 @@ export function PerfilRelojStep() {
   } = useFormContext<EmpleadoCreateValues>()
   const origen = (watch('origen_biometrico') ?? 'EXISTENTE') as Origen
   const codigoElegido = watch('codigo_biotime') as number | undefined
+  const enviar = watch('enviar_biometrico') !== false
 
   const [texto, setTexto] = useState(codigoElegido != null ? String(codigoElegido) : '')
   const [buscado, setBuscado] = useState<number | undefined>(codigoElegido)
@@ -88,121 +90,143 @@ export function PerfilRelojStep() {
 
   return (
     <div className="space-y-5">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <OpcionOrigen
-          activa={origen === 'EXISTENTE'}
-          onClick={() => elegirOrigen('EXISTENTE')}
-          icono="solar:fingerprint-bold"
-          titulo="Ya está en el reloj"
-          etiqueta="Recomendado"
-          texto="Sistemas ya lo creó en BioTime. Busque su código y se trae el perfil, sin duplicarlo."
-        />
-        <OpcionOrigen
-          activa={origen === 'NUEVO'}
-          onClick={() => elegirOrigen('NUEVO')}
-          icono="solar:user-plus-linear"
-          titulo="Todavía no está en el reloj"
-          texto="Se crea en BioTime al guardar la ficha. Úselo solo si Sistemas aún no lo registró."
-        />
-      </div>
+      <EnviarBiometricoSwitch
+        checked={enviar}
+        vincular={origen === 'EXISTENTE'}
+        onChange={(v) => {
+          setValue('enviar_biometrico', v, { shouldDirty: true })
+          if (!v) clearErrors(['origen_biometrico', 'codigo_biotime'])
+        }}
+      />
 
-      {origen === 'EXISTENTE' ? (
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="codigo-reloj" className="text-xs font-semibold text-slate-600">
-              Código en el reloj (BioTime) <span className="text-red-600">*</span>
-            </Label>
-            <div className="flex gap-2">
-              <Input
-                id="codigo-reloj"
-                inputMode="numeric"
-                autoComplete="off"
-                placeholder="Ej. 1234"
-                value={texto}
-                aria-invalid={!!err}
-                className={cn('max-w-xs font-mono tabular-nums', err && 'border-red-400 bg-red-50/40')}
-                onChange={(e) => {
-                  // Cambiar el código descarta el perfil anterior: hay que volver a buscar.
-                  setTexto(e.target.value.replace(/\D/g, ''))
-                  setBuscado(undefined)
-                  if (codigoElegido != null) setValue('codigo_biotime', undefined as never)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    buscar()
-                  }
-                }}
-              />
-              <Button type="button" variant="outline" onClick={() => buscar()} disabled={!texto || perfil.isFetching}>
-                <Icon icon={perfil.isFetching ? 'svg-spinners:180-ring' : 'solar:magnifer-linear'} />
-                Buscar
-              </Button>
-            </div>
-            {err && (
-              <p className="flex items-center gap-1 text-xs text-red-600">
-                <Icon icon="solar:danger-circle-bold" width={13} className="shrink-0" />
-                {err}
-              </p>
-            )}
+      {!enviar ? (
+        <Alert variant="warning">
+          <Icon icon="solar:info-circle-bold" width={18} />
+          <AlertTitle>No se enviará al biométrico</AlertTitle>
+          <AlertDescription>
+            No se pide el código del reloj y en BioTime no se crea nada. La ficha quedará sin código y podrá
+            registrarse o vincularse después desde su ficha.
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <OpcionOrigen
+              activa={origen === 'EXISTENTE'}
+              onClick={() => elegirOrigen('EXISTENTE')}
+              icono="solar:fingerprint-bold"
+              titulo="Ya está en el reloj"
+              etiqueta="Recomendado"
+              texto="Sistemas ya lo creó en BioTime. Busque su código y se trae el perfil, sin duplicarlo."
+            />
+            <OpcionOrigen
+              activa={origen === 'NUEVO'}
+              onClick={() => elegirOrigen('NUEVO')}
+              icono="solar:user-plus-linear"
+              titulo="Todavía no está en el reloj"
+              texto="Se crea en BioTime al guardar la ficha. Úselo solo si Sistemas aún no lo registró."
+            />
           </div>
 
-          {buscado != null && perfil.isError && !perfil.isFetching && (
-            <Alert variant="destructive">
-              <Icon icon="solar:danger-triangle-bold" width={18} />
-              <AlertTitle>No se encontró</AlertTitle>
-              <AlertDescription>{extractApiErrorMessage(perfil.error)}</AlertDescription>
-            </Alert>
-          )}
+          {origen === 'EXISTENTE' ? (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="codigo-reloj" className="text-xs font-semibold text-slate-600">
+                  Código en el reloj (BioTime) <span className="text-red-600">*</span>
+                </Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="codigo-reloj"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="Ej. 1234"
+                    value={texto}
+                    aria-invalid={!!err}
+                    className={cn('max-w-xs font-mono tabular-nums', err && 'border-red-400 bg-red-50/40')}
+                    onChange={(e) => {
+                      // Cambiar el código descarta el perfil anterior: hay que volver a buscar.
+                      setTexto(e.target.value.replace(/\D/g, ''))
+                      setBuscado(undefined)
+                      if (codigoElegido != null) setValue('codigo_biotime', undefined as never)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        buscar()
+                      }
+                    }}
+                  />
+                  <Button type="button" variant="outline" onClick={() => buscar()} disabled={!texto || perfil.isFetching}>
+                    <Icon icon={perfil.isFetching ? 'svg-spinners:180-ring' : 'solar:magnifer-linear'} />
+                    Buscar
+                  </Button>
+                </div>
+                {err && (
+                  <p className="flex items-center gap-1 text-xs text-red-600">
+                    <Icon icon="solar:danger-circle-bold" width={13} className="shrink-0" />
+                    {err}
+                  </p>
+                )}
+              </div>
 
-          {p && p.ficha && (
-            <Alert variant="destructive">
+              {buscado != null && perfil.isError && !perfil.isFetching && (
+                <Alert variant="destructive">
+                  <Icon icon="solar:danger-triangle-bold" width={18} />
+                  <AlertTitle>No se encontró</AlertTitle>
+                  <AlertDescription>{extractApiErrorMessage(perfil.error)}</AlertDescription>
+                </Alert>
+              )}
+
+              {p && p.ficha && (
+                <Alert variant="destructive">
+                  <Icon icon="solar:danger-triangle-bold" width={18} />
+                  <AlertTitle>Este código ya tiene ficha</AlertTitle>
+                  <AlertDescription>
+                    Pertenece a <strong>{p.ficha.nombre}</strong> (ID {p.ficha.id}
+                    {p.ficha.activo ? '' : ', de baja'}). No se puede usar para otra persona.{' '}
+                    <Link to={`/empleados/${p.ficha.id}`} className="font-medium underline">
+                      Ver ficha
+                    </Link>
+                    {!p.ficha.activo && ' — si regresa a la empresa, reactívela en vez de crear otra.'}
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {p && !p.ficha && (
+                <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
+                    <Icon icon="solar:check-circle-bold" width={18} />
+                    Perfil encontrado: la ficha quedará unida a este código
+                  </div>
+                  <PerfilResumen perfil={p} />
+                  {nombreFormulario && nombreFormulario.toUpperCase() !== nombreReloj.toUpperCase() && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2 text-xs text-slate-600">
+                      <span>
+                        En la ficha va escrito <strong>{nombreFormulario}</strong>.
+                      </span>
+                      <Button type="button" size="sm" variant="outline" onClick={() => usarNombre(p)}>
+                        Usar el nombre del reloj
+                      </Button>
+                    </div>
+                  )}
+                  <p className="text-xs text-slate-500">
+                    El nombre se puede corregir en “Datos personales”. En el reloj no se cambia nada.
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <Alert variant="warning">
               <Icon icon="solar:danger-triangle-bold" width={18} />
-              <AlertTitle>Este código ya tiene ficha</AlertTitle>
+              <AlertTitle>Se creará un usuario nuevo en el reloj</AlertTitle>
               <AlertDescription>
-                Pertenece a <strong>{p.ficha.nombre}</strong> (ID {p.ficha.id}
-                {p.ficha.activo ? '' : ', de baja'}). No se puede usar para otra persona.{' '}
-                <Link to={`/empleados/${p.ficha.id}`} className="font-medium underline">
-                  Ver ficha
-                </Link>
-                {!p.ficha.activo && ' — si regresa a la empresa, reactívela en vez de crear otra.'}
+                Si Sistemas ya lo había registrado, quedará duplicado y sus marcas no aparecerán en Asistencias. Ante la
+                duda, pida el código y use “Ya está en el reloj”. El departamento y la ubicación del reloj se piden en el
+                último paso.
               </AlertDescription>
             </Alert>
           )}
-
-          {p && !p.ficha && (
-            <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
-                <Icon icon="solar:check-circle-bold" width={18} />
-                Perfil encontrado: la ficha quedará unida a este código
-              </div>
-              <PerfilResumen perfil={p} />
-              {nombreFormulario && nombreFormulario.toUpperCase() !== nombreReloj.toUpperCase() && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2 text-xs text-slate-600">
-                  <span>
-                    En la ficha va escrito <strong>{nombreFormulario}</strong>.
-                  </span>
-                  <Button type="button" size="sm" variant="outline" onClick={() => usarNombre(p)}>
-                    Usar el nombre del reloj
-                  </Button>
-                </div>
-              )}
-              <p className="text-xs text-slate-500">
-                El nombre se puede corregir en “Datos personales”. En el reloj no se cambia nada.
-              </p>
-            </div>
-          )}
-        </div>
-      ) : (
-        <Alert variant="warning">
-          <Icon icon="solar:danger-triangle-bold" width={18} />
-          <AlertTitle>Se creará un usuario nuevo en el reloj</AlertTitle>
-          <AlertDescription>
-            Si Sistemas ya lo había registrado, quedará duplicado y sus marcas no aparecerán en Asistencias. Ante la
-            duda, pida el código y use “Ya está en el reloj”. El departamento y la ubicación del reloj se piden en el
-            último paso.
-          </AlertDescription>
-        </Alert>
+        </>
       )}
     </div>
   )

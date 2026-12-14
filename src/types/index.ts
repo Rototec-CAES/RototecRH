@@ -614,6 +614,8 @@ export interface CreateEmpleadoInput {
   // biométrico
   /** emp_code de un perfil que YA existe en el reloj: se vincula y no se crea otro en BioTime. */
   codigo_biotime?: number
+  /** Alta sin codigo_biotime: false = no se crea en BioTime (queda pendiente de biométrico). */
+  enviar_biometrico?: boolean
   /** Solo si se crea en BioTime desde el alta (sin codigo_biotime). */
   departamento_biotime?: number
   ubicacion_biometrico?: number

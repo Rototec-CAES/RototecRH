@@ -32,6 +32,7 @@ export default function EmpleadoCreateWizard() {
     mode: 'onTouched',
     defaultValues: {
       origen_biometrico: 'EXISTENTE',
+      enviar_biometrico: true,
       cantidad_hijos: 0,
       forma_pago: 'TRANSFERENCIA',
       frecuencia_pago: 'QUINCENAL',
@@ -93,12 +94,16 @@ export default function EmpleadoCreateWizard() {
 
   async function onSubmit(values: EmpleadoCreateValues) {
     try {
-      const vinculado = values.origen_biometrico === 'EXISTENTE'
+      // "¿Enviar a biométrico?" apagado: ni se crea en BioTime ni se une al código del reloj (ficha sin código).
+      const sinBiometrico = values.enviar_biometrico === false
+      const vinculado = !sinBiometrico && values.origen_biometrico === 'EXISTENTE'
       // Ya está en el reloj: solo se manda su código (no se crea otro en BioTime). Si no, lo contrario.
       const omitir = new Set<string>(
-        vinculado
-          ? ['origen_biometrico', 'departamento_biotime', 'ubicacion_biometrico', 'posicion_biotime']
-          : ['origen_biometrico', 'codigo_biotime'],
+        sinBiometrico
+          ? ['origen_biometrico', 'codigo_biotime', 'departamento_biotime', 'ubicacion_biometrico', 'posicion_biotime']
+          : vinculado
+            ? ['origen_biometrico', 'enviar_biometrico', 'departamento_biotime', 'ubicacion_biometrico', 'posicion_biotime']
+            : ['origen_biometrico', 'codigo_biotime', 'enviar_biometrico'],
       )
       // Quita opcionales vacíos/NaN para que el backend (@IsOptional) los omita
       // (evita "must be a valid ISO 8601 date" en fechas en blanco como reingreso).
@@ -119,6 +124,7 @@ export default function EmpleadoCreateWizard() {
         departamento: departamentosQ.data?.find((d) => d.id === values.id_departamento)?.nombre ?? '—',
         codigoBiotime: res.codigoEmpleadoBio != null ? String(res.codigoEmpleadoBio) : 'N/D',
         vinculado,
+        sinBiometrico,
       })
     } catch (err) {
       const msg = extractApiErrorMessage(err)

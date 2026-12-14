@@ -387,6 +387,8 @@ const empleadoBaseSchema = z
     /** Alta: EXISTENTE = ya lo creó TI en el reloj y se busca por código; NUEVO = crearlo en BioTime. */
     origen_biometrico: z.enum(['EXISTENTE', 'NUEVO']).optional(),
     codigo_biotime: optId,
+    /** Alta con origen NUEVO: false = no se crea en BioTime (queda pendiente de biométrico). */
+    enviar_biometrico: z.boolean().optional(),
     departamento_biotime: optId,
     ubicacion_biometrico: optId,
     // Puesto (cargo) de BioTime: opcional.
@@ -445,6 +447,8 @@ const reglasCruzadas =
     }
 
     if (o.alta) {
+      // "¿Enviar a biométrico?" apagado: no se pide código del reloj ni datos para crearlo en BioTime.
+      if (data.enviar_biometrico === false) return
       if (data.origen_biometrico === 'EXISTENTE') {
         if (vacio(data.codigo_biotime)) error('codigo_biotime', 'Busque el código del reloj y confirme que es la persona')
       } else if (data.origen_biometrico === 'NUEVO') {
@@ -478,7 +482,7 @@ export type EmpleadoCreateValues = z.infer<typeof empleadoCreateSchema>
 
 /** Campos de cada paso (para form.trigger por paso). Índice = nº de paso - 1. */
 export const WIZARD_STEP_FIELDS: (keyof EmpleadoCreateValues)[][] = [
-  ['origen_biometrico', 'codigo_biotime'],
+  ['origen_biometrico', 'codigo_biotime', 'enviar_biometrico'],
   ['PAIS'],
   ['empresa_id'],
   ['id_departamento'],

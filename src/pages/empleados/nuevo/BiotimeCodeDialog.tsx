@@ -19,6 +19,8 @@ export interface AltaResumen {
   codigoBiotime: string
   /** true = se unió a un perfil que ya existía en el reloj (no hay que registrarlo allá). */
   vinculado?: boolean
+  /** true = se pidió no enviarlo al biométrico: no tiene código todavía. */
+  sinBiometrico?: boolean
 }
 
 export function BiotimeCodeDialog({
@@ -31,7 +33,7 @@ export function BiotimeCodeDialog({
   const [copied, setCopied] = useState(false)
   const open = resumen != null
   // Si ya existía en el reloj no hay nada que registrar allá: no se obliga a copiar el código.
-  const listo = copied || !!resumen?.vinculado
+  const listo = copied || !!resumen?.vinculado || !!resumen?.sinBiometrico
 
   async function copiar() {
     if (!resumen) return
@@ -66,7 +68,9 @@ export function BiotimeCodeDialog({
           <DialogDescription>
             {resumen?.vinculado
               ? 'La ficha quedó unida a su perfil del reloj: sus marcas aparecerán en Asistencias. En BioTime no se creó nada nuevo.'
-              : 'Copia el código de Biotime para registrarlo en el biométrico. Es obligatorio copiarlo para cerrar.'}
+              : resumen?.sinBiometrico
+                ? 'No se envió al biométrico: la ficha quedó sin código del reloj. Puede registrarse o vincularse después desde su ficha.'
+                : 'Copia el código de Biotime para registrarlo en el biométrico. Es obligatorio copiarlo para cerrar.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -83,16 +87,18 @@ export function BiotimeCodeDialog({
               <dd className="font-medium">{resumen.departamento}</dd>
             </dl>
 
-            <div className="flex items-center justify-between gap-3 rounded-xl border-2 border-dashed border-sky-300 bg-sky-50 p-4">
-              <div className="min-w-0">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">Código Biotime</div>
-                <div className="truncate font-mono text-3xl font-bold tracking-wider text-slate-900">{resumen.codigoBiotime}</div>
+            {!resumen.sinBiometrico && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border-2 border-dashed border-sky-300 bg-sky-50 p-4">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">Código Biotime</div>
+                  <div className="truncate font-mono text-3xl font-bold tracking-wider text-slate-900">{resumen.codigoBiotime}</div>
+                </div>
+                <Button type="button" variant={copied ? 'outline' : 'default'} onClick={copiar} className="shrink-0">
+                  <Icon icon={copied ? 'solar:check-circle-bold' : 'solar:copy-bold'} />
+                  {copied ? 'Copiado' : 'Copiar'}
+                </Button>
               </div>
-              <Button type="button" variant={copied ? 'outline' : 'default'} onClick={copiar} className="shrink-0">
-                <Icon icon={copied ? 'solar:check-circle-bold' : 'solar:copy-bold'} />
-                {copied ? 'Copiado' : 'Copiar'}
-              </Button>
-            </div>
+            )}
           </div>
         )}
 

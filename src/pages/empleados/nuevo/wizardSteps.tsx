@@ -33,6 +33,7 @@ import { usePermisos } from '@/hooks/usePermisos'
 import { usePerfilBiotime } from '@/hooks/useEmpleados'
 import { Icon } from '@iconify/react'
 import { PerfilResumen } from './PerfilRelojStep'
+import { EnviarBiometricoSwitch } from './EnviarBiometricoSwitch'
 
 /** Pasos del alta. El 0 (perfil del reloj) lo dibuja el wizard; StepContent recibe el índice - 1. */
 export const WIZARD_STEPS = [
@@ -91,7 +92,7 @@ const DOCUMENTO_DEFAULT = {
 }
 
 export function StepContent({ index }: { index: number }) {
-  const { watch, setValue, getValues } = useFormContext<EmpleadoCreateValues>()
+  const { watch, setValue, getValues, clearErrors } = useFormContext<EmpleadoCreateValues>()
   const paisKey = watch('PAIS')
   const empresaId = numOrUndef(watch('empresa_id'))
   const departamentoId = numOrUndef(watch('id_departamento'))
@@ -126,6 +127,17 @@ export function StepContent({ index }: { index: number }) {
   // Alta a partir de un perfil que ya existe en el reloj (paso "Perfil del reloj").
   const origenBio = watch('origen_biometrico')
   const codigoBio = watch('codigo_biotime') as number | undefined
+  const enviarBio = watch('enviar_biometrico') !== false
+  const switchBio = (
+    <EnviarBiometricoSwitch
+      checked={enviarBio}
+      vincular={origenBio === 'EXISTENTE'}
+      onChange={(v) => {
+        setValue('enviar_biometrico', v, { shouldDirty: true })
+        if (!v) clearErrors(['departamento_biotime', 'ubicacion_biometrico', 'posicion_biotime'])
+      }}
+    />
+  )
   const perfilReloj = usePerfilBiotime(origenBio === 'EXISTENTE' ? codigoBio : undefined)
   useEffect(() => {
     if (posSugerida && !getValues('posicion_biotime'))
@@ -336,55 +348,81 @@ export function StepContent({ index }: { index: number }) {
     case 8:
       if (origenBio === 'EXISTENTE')
         return (
-          <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
-              <Icon icon="solar:link-bold" width={18} />
-              Se unirá al perfil que ya existe en el reloj
-            </div>
-            {perfilReloj.data ? (
-              <PerfilResumen perfil={perfilReloj.data} />
+          <div className="space-y-5">
+            {switchBio}
+            {enviarBio ? (
+              <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+                <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
+                  <Icon icon="solar:link-bold" width={18} />
+                  Se unirá al perfil que ya existe en el reloj
+                </div>
+                {perfilReloj.data ? (
+                  <PerfilResumen perfil={perfilReloj.data} />
+                ) : (
+                  <p className="text-sm text-slate-600">Código {codigoBio ?? '—'}</p>
+                )}
+                <p className="text-xs text-slate-500">
+                  No se crea nada nuevo en BioTime: departamento, área y puesto del reloj quedan como los configuró Sistemas.
+                </p>
+              </div>
             ) : (
-              <p className="text-sm text-slate-600">Código {codigoBio ?? '—'}</p>
+              <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-900">
+                <Icon icon="solar:info-circle-bold" width={18} className="mt-0.5 shrink-0" />
+                <p>
+                  La ficha no se unirá al código {codigoBio ?? ''} del reloj: quedará sin código y sus marcas no
+                  aparecerán en Asistencias hasta vincularla desde su ficha.
+                </p>
+              </div>
             )}
-            <p className="text-xs text-slate-500">
-              No se crea nada nuevo en BioTime: departamento, área y puesto del reloj quedan como los configuró Sistemas.
-            </p>
           </div>
         )
       return (
-        <div className={grid}>
-          <CatalogoField
-            name="departamento_biotime"
-            label="Departamento (biométrico)"
-            required
-            loading={bioDeptos.isLoading}
-            options={bioDeptos.data}
-            crear={crearDepartamentoBio}
-            refrescar={recargar(['biotime', 'departamentos'])}
-            sinPermisoTexto="Pida a Sistemas que lo cree en BioTime y luego use “Actualizar lista”."
-            ayuda="Cómo se agrupa a la persona en el reloj. Puede ser distinto al departamento de RRHH."
-          />
-          <CatalogoField
-            name="ubicacion_biometrico"
-            label="Ubicación / área (biométrico)"
-            required
-            loading={bioUbic.isLoading}
-            options={bioUbic.data}
-            refrescar={recargar(['biotime', 'ubicaciones'])}
-            ayuda="Los relojes donde podrá marcar. Las ubicaciones están ligadas a relojes físicos: si falta una, la configura Sistemas en BioTime."
-          />
-          <div className="sm:col-span-2">
-            <CatalogoField
-              name="posicion_biotime"
-              label="Puesto (biométrico) · opcional"
-              loading={bioPos.isLoading}
-              options={bioPos.data}
-              crear={crearPuestoBio}
-              refrescar={recargar(['biotime', 'posiciones'])}
-              sugerirCrear={puestoRrhh && bioPos.data && !posSugerida ? puestoRrhh : undefined}
-              ayuda="Solo informativo en el reloj: no impide registrar la huella ni marcar."
-            />
-          </div>
+        <div className="space-y-5">
+          {switchBio}
+          {enviarBio ? (
+            <div className={grid}>
+              <CatalogoField
+                name="departamento_biotime"
+                label="Departamento (biométrico)"
+                required
+                loading={bioDeptos.isLoading}
+                options={bioDeptos.data}
+                crear={crearDepartamentoBio}
+                refrescar={recargar(['biotime', 'departamentos'])}
+                sinPermisoTexto="Pida a Sistemas que lo cree en BioTime y luego use “Actualizar lista”."
+                ayuda="Cómo se agrupa a la persona en el reloj. Puede ser distinto al departamento de RRHH."
+              />
+              <CatalogoField
+                name="ubicacion_biometrico"
+                label="Ubicación / área (biométrico)"
+                required
+                loading={bioUbic.isLoading}
+                options={bioUbic.data}
+                refrescar={recargar(['biotime', 'ubicaciones'])}
+                ayuda="Los relojes donde podrá marcar. Las ubicaciones están ligadas a relojes físicos: si falta una, la configura Sistemas en BioTime."
+              />
+              <div className="sm:col-span-2">
+                <CatalogoField
+                  name="posicion_biotime"
+                  label="Puesto (biométrico) · opcional"
+                  loading={bioPos.isLoading}
+                  options={bioPos.data}
+                  crear={crearPuestoBio}
+                  refrescar={recargar(['biotime', 'posiciones'])}
+                  sugerirCrear={puestoRrhh && bioPos.data && !posSugerida ? puestoRrhh : undefined}
+                  ayuda="Solo informativo en el reloj: no impide registrar la huella ni marcar."
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-900">
+              <Icon icon="solar:info-circle-bold" width={18} className="mt-0.5 shrink-0" />
+              <p>
+                No se enviará nada al reloj (BioTime). El empleado quedará en “Pendientes de biométrico” y podrá
+                registrarse después desde su ficha.
+              </p>
+            </div>
+          )}
         </div>
       )
     default:
