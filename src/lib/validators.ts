@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { documentoIdentidad } from './documentosPais'
+import { estaEnmascarado, sinCambio } from './datosSensibles'
 import {
   BANCOS_GUATEMALA,
   SALARIO_BASE_MINIMO_VALIDACION,
@@ -407,6 +408,10 @@ type OpcionesEmpleado = {
    * guardar cualquier otro dato). Si se cambia, sí se valida completo.
    */
   dpiOriginal?: string | null
+  /** Igual que dpiOriginal, para el NIT: si no se cambia no se valida (puede llegar enmascarado). */
+  nitOriginal?: string | null
+  /** Igual que dpiOriginal, para el número de cuenta. */
+  cuentaOriginal?: string | null
   /** Sin permiso de sueldos: el salario no se muestra ni se exige (el backend lo ignora). */
   sinSueldos?: boolean
   /** Alta (wizard): exige el código del reloj o, si se crea en BioTime, su departamento y ubicación. */
@@ -432,16 +437,20 @@ const reglasCruzadas =
     const pais = texto(data.PAIS)
     const dpi = texto(data.numero_identificacion_nacional)
     const docIdentidad = documentoIdentidad(pais)
-    const dpiSinCambio = o.dpiOriginal != null && soloAlfanumerico(o.dpiOriginal) === soloAlfanumerico(dpi)
+    // Enmascarado (***1234) se compara exacto: escribir solo "1234" sí es un cambio.
+    const dpiSinCambio = estaEnmascarado(o.dpiOriginal)
+      ? sinCambio(o.dpiOriginal, dpi)
+      : o.dpiOriginal != null && soloAlfanumerico(o.dpiOriginal) === soloAlfanumerico(dpi)
     if (docIdentidad && dpi && !dpiSinCambio && !docIdentidad.regex.test(dpi))
       error('numero_identificacion_nacional', docIdentidad.mensaje)
     // NIT con formato estricto solo para Guatemala (vacío ya lo marca el esquema base).
     const nit = texto(data.id_tributario)
-    if (pais === 'GT' && nit && !nitRegex.test(nit)) error('id_tributario', 'NIT inválido (dígitos, opcional K final)')
+    if (pais === 'GT' && nit && !sinCambio(o.nitOriginal, nit) && !nitRegex.test(nit)) error('id_tributario', 'NIT inválido (dígitos, opcional K final)')
 
     if (data.forma_pago === 'TRANSFERENCIA') {
       if (!texto(data.codigo_banco)) error('codigo_banco', 'Requerido para transferencia')
-      const cuenta = errorNumeroCuenta(texto(data.numero_cuenta))
+      const numeroCuenta = texto(data.numero_cuenta)
+      const cuenta = sinCambio(o.cuentaOriginal, numeroCuenta) ? null : errorNumeroCuenta(numeroCuenta)
       if (cuenta) error('numero_cuenta', cuenta)
       if (!texto(data.tipo_cuenta)) error('tipo_cuenta', 'Selecciona tipo de cuenta')
     }

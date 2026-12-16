@@ -23,6 +23,7 @@ import {
 } from '@/lib/fichaEmpleado'
 import { getInitials } from '@/lib/utils'
 import { separarNombreCompleto } from '@/lib/nombres'
+import { cuentaYaAceptada, quitarSensiblesSinCambio } from '@/lib/datosSensibles'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 
 /**
@@ -177,9 +178,16 @@ function EditForm({
   )
   const sinSueldos = !usePermisos().puede('rrhh.empleados', 'ver_salarios')
   const form = useForm<EmpleadoCreateValues>({
-    // Un DPI viejo (p. ej. incompleto, aceptado por la carga masiva) no bloquea guardar otros datos;
-    // si el usuario lo cambia, sí se valida completo. Sin permiso de sueldos, el salario no se pide.
-    resolver: zodResolver(crearEsquemaEdicionEmpleado({ dpiOriginal: empleado.numeroIdentificacionNacional, sinSueldos })),
+    // Un DPI, NIT o cuenta viejos (p. ej. incompletos, aceptados por la carga masiva) no bloquean guardar
+    // otros datos; si el usuario los cambia, sí se validan completos. Sin permiso de sueldos, el salario no se pide.
+    resolver: zodResolver(
+      crearEsquemaEdicionEmpleado({
+        dpiOriginal: empleado.numeroIdentificacionNacional,
+        nitOriginal: empleado.idTributario,
+        cuentaOriginal: cuentaYaAceptada(empleado),
+        sinSueldos,
+      }),
+    ),
     mode: 'onTouched',
     defaultValues: {
       ...aValoresForm(empleado),
@@ -206,11 +214,12 @@ function EditForm({
   async function onSubmit(values: EmpleadoCreateValues) {
     // Quita los campos biométricos (solo creación) y los vacíos/NaN (el backend solo toca lo provisto).
     const { departamento_biotime: _d, ubicacion_biometrico: _u, posicion_biotime: _p, ...rest } = values
-    const payload = Object.fromEntries(
+    const llenos = Object.fromEntries(
       Object.entries(rest).filter(
         ([, v]) => v !== '' && v !== null && v !== undefined && !(typeof v === 'number' && Number.isNaN(v)),
       ),
     ) as Partial<CreateEmpleadoInput>
+    const payload = quitarSensiblesSinCambio(llenos, empleado)
     try {
       await mut.mutateAsync(payload)
       toast.success('Empleado actualizado')
