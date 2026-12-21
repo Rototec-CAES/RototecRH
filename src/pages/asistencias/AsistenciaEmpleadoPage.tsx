@@ -1,27 +1,20 @@
-import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Icon } from '@iconify/react'
+import { useMemo } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { DetailAction, DetailChip, DetailHeader } from '@/components/shared/DetailHeader'
-import { FieldLabel, FilterCard } from '@/shared/report/report-ui'
+import { FilterCard } from '@/shared/report/report-ui'
 import { useEmpleadosBackendList } from '@/hooks/useEmpleados'
 import { useVerificacionAsistencias } from '@/hooks/useAsistencias'
-import { quincenaDeHoy, rangoQuincena, type Quincena } from '@/lib/ausencias'
-import { formatDate, nombreEmpleado } from '@/lib/utils'
+import { exportarAsistencias } from '@/lib/exportAsistencias'
+import { nombreEmpleado } from '@/lib/utils'
 import type { EmpleadoBackend } from '@/types'
 import { VerificacionResumen, VerificacionTable } from '@/components/asistencias/verificacion'
-
-const MESES = [
-  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
-]
+import {
+  BotonExcelAsistencias,
+  FiltroFechas,
+  TextoRango,
+  useRangoAsistencias,
+} from '@/components/asistencias/controles'
 
 const TID = 'rh-asistencias-empleado'
 
@@ -34,18 +27,15 @@ export default function AsistenciaEmpleadoPage() {
   const idEmpleado = Number(id)
   const navigate = useNavigate()
 
-  const hoy = quincenaDeHoy()
-  const [year, setYear] = useState<number>(hoy.year)
-  const [monthIndex, setMonthIndex] = useState<number>(hoy.monthIndex)
-  const [quincena, setQuincena] = useState<Quincena>(hoy.num)
-
-  const rango = useMemo(
-    () => rangoQuincena(year, monthIndex, quincena),
-    [year, monthIndex, quincena],
-  )
+  // Si se llega desde la lista, se conserva el rango que estaba consultando.
+  const [params] = useSearchParams()
+  const { desde, hasta, setRango, rangoValido } = useRangoAsistencias({
+    desde: params.get('desde'),
+    hasta: params.get('hasta'),
+  })
 
   const { data: empleados } = useEmpleadosBackendList()
-  const verifQ = useVerificacionAsistencias(rango.desde, rango.hasta)
+  const verifQ = useVerificacionAsistencias(desde, hasta, rangoValido)
 
   const empleado = useMemo(
     () => ((empleados ?? []) as EmpleadoBackend[]).find((e) => e.id === idEmpleado),
@@ -58,7 +48,12 @@ export default function AsistenciaEmpleadoPage() {
       .sort((a, b) => a.fecha.localeCompare(b.fecha))
   }, [verifQ.data, idEmpleado])
 
-  const years = [year - 1, year, year + 1]
+  // El catálogo de empleados manda sobre el nombre que viene del biométrico.
+  const onExportar = () =>
+    exportarAsistencias(
+      `asistencias-${idEmpleado}-${desde}_a_${hasta}.xlsx`,
+      empleado ? filas.map((f) => ({ ...f, nombre: nombreEmpleado(empleado) })) : filas,
+    )
 
   return (
     <div className="space-y-5">
@@ -87,7 +82,7 @@ export default function AsistenciaEmpleadoPage() {
           <div className="flex flex-wrap items-center gap-2">
             <DetailChip icon="solar:hashtag-bold">Código {idEmpleado}</DetailChip>
             <DetailChip icon="solar:calendar-bold">
-              <span className="tabular-nums">{formatDate(rango.desde)} – {formatDate(rango.hasta)}</span>
+              <TextoRango desde={desde} hasta={hasta} />
             </DetailChip>
           </div>
         }
@@ -95,41 +90,13 @@ export default function AsistenciaEmpleadoPage() {
 
       <FilterCard>
         <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <FieldLabel>Año</FieldLabel>
-            <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
-              <SelectTrigger className="w-28" data-testid={`${TID}__filtro-anio`}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {years.map((y) => (
-                  <SelectItem key={y} value={String(y)}>{y}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <FieldLabel>Mes</FieldLabel>
-            <Select value={String(monthIndex)} onValueChange={(v) => setMonthIndex(Number(v))}>
-              <SelectTrigger className="w-40" data-testid={`${TID}__filtro-mes`}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {MESES.map((m, i) => (
-                  <SelectItem key={m} value={String(i)}>{m}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <FieldLabel>Quincena</FieldLabel>
-            <Select value={String(quincena)} onValueChange={(v) => setQuincena(Number(v) as Quincena)}>
-              <SelectTrigger className="w-32" data-testid={`${TID}__filtro-quincena`}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="1">1ª (1–15)</SelectItem>
-                <SelectItem value="2">2ª (16–fin)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="ml-auto flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm font-medium text-slate-600">
-            <Icon icon="solar:calendar-bold" width={16} className="text-slate-400" />
-            <span className="tabular-nums">{formatDate(rango.desde)} – {formatDate(rango.hasta)}</span>
+          <FiltroFechas desde={desde} hasta={hasta} onChange={setRango} testId={TID} />
+          <div className="ml-auto">
+            <BotonExcelAsistencias
+              onExportar={onExportar}
+              disabled={verifQ.isLoading || filas.length === 0}
+              testId={TID}
+            />
           </div>
         </div>
       </FilterCard>
@@ -140,8 +107,12 @@ export default function AsistenciaEmpleadoPage() {
         rows={filas}
         isLoading={verifQ.isLoading}
         mostrarEmpleado={false}
-        emptyText="Sin registros de asistencia en el período"
-        emptyDescription="Prueba con otra quincena."
+        emptyText={rangoValido ? 'Sin registros de asistencia en el período' : 'Elige un rango de fechas válido'}
+        emptyDescription={
+          rangoValido
+            ? 'Prueba con otro rango de fechas.'
+            : 'La fecha fin debe ser igual o posterior a la fecha inicio.'
+        }
       />
     </div>
   )

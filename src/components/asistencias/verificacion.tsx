@@ -19,7 +19,7 @@ import type { FuenteTurno, VerificacionAsistencia } from '@/types'
 // =====================================================
 const DIAS_SEMANA = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
 
-function diaSemanaCorto(iso: string): string {
+export function diaSemanaCorto(iso: string): string {
   const d = new Date(iso.slice(0, 10) + 'T00:00:00')
   if (Number.isNaN(d.getTime())) return ''
   return DIAS_SEMANA[d.getDay()]
@@ -89,6 +89,34 @@ export function tieneNovedad(v: VerificacionAsistencia): boolean {
   return e.clase !== 'ok' && e.clase !== 'autorizado' && e.clase !== 'justificada'
 }
 
+/** El estado del día en texto plano (para Excel), con las mismas etiquetas que los badges. */
+export function textoEstado(v: VerificacionAsistencia): string {
+  const e = estadoVerif(v)
+  switch (e.clase) {
+    case 'justificada':
+      return `${e.etiqueta} · ${e.detalle}`
+    case 'injustificada':
+      return `${e.etiqueta} · sin horas`
+    case 'no-vino':
+      return 'No se presentó'
+    case 'sin-turno':
+      return 'Marcó sin turno'
+    case 'falta-marca':
+      return 'Falta marca'
+    case 'autorizado':
+      return 'Horario autorizado'
+    case 'ok':
+      return 'A tiempo'
+    case 'novedad':
+      return [
+        e.tarde && `Tarde${e.retrasoMin != null ? ` +${fmtMin(e.retrasoMin)}` : ''}`,
+        e.temprano && `Salió temprano${e.tempranoMin != null ? ` −${fmtMin(e.tempranoMin)}` : ''}`,
+      ]
+        .filter(Boolean)
+        .join(' / ')
+  }
+}
+
 // =====================================================
 // Badges
 // =====================================================
@@ -97,6 +125,10 @@ const FUENTE_META: Record<FuenteTurno, { label: string; icon: string; clase: str
   MAQUINAS: { label: 'Máquinas', icon: 'solar:settings-bold', clase: 'bg-violet-100 text-violet-700' },
   PVC: { label: 'PVC', icon: 'solar:box-bold', clase: 'bg-teal-100 text-teal-700' },
   GENERAL: { label: 'General', icon: 'solar:widget-bold', clase: 'bg-slate-100 text-slate-600' },
+}
+
+export function etiquetaFuente(tipo: FuenteTurno | null): string {
+  return tipo ? (FUENTE_META[tipo] ?? FUENTE_META.MAQUINAS).label : ''
 }
 
 export function TipoBadge({ tipo }: { tipo: FuenteTurno }) {
